@@ -18,12 +18,21 @@ from pydantic import BaseModel, Field
 
 from vieneu import Vieneu
 from vieneu_utils.core_utils import join_audio_chunks, split_text_into_chunks
+from video_asr import FasterWhisperAsrProvider
+from video_jobs import JobStore
+from video_language import display_name_for, normalize_language_code
+from video_media import extract_audio, mux_video, probe_duration_seconds
+from video_models import VideoAnalyzeResponse, VideoRenderRequest, VideoRenderResponse
+from video_translate import NllbTranslator
 
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 OUTPUT_DIR = BASE_DIR / "outputs"
 OUTPUT_DIR.mkdir(exist_ok=True)
+VIDEO_JOB_STORE = JobStore(OUTPUT_DIR / "jobs")
+ASR_PROVIDER = FasterWhisperAsrProvider(model_size=os.getenv("VIENEU_ASR_MODEL", "small"))
+TRANSLATOR = NllbTranslator()
 
 tts: Any = None
 loaded_at: Optional[float] = None
@@ -246,6 +255,13 @@ def _save_result(engine, audio, filename_seed: str, started_at: float, chunks_co
     }
 
 
+def _find_job_source_video(job) -> Path:
+    matches = sorted(job.dir.glob("source-*"))
+    if not matches:
+        raise FileNotFoundError("Source video for job was not found")
+    return matches[0]
+
+
 @app.post("/tts")
 def synthesize(req: TTSRequest):
     started_at = time.time()
@@ -358,6 +374,107 @@ def synthesize_conversation(req: ConversationRequest):
             return result
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/video/analyze", response_model=VideoAnalyzeResponse)
+def analyze_video(video: UploadFile = File(...)):
+    job = VIDEO_JOB_STORE.create_job()
+    upload_path = job.upload_path(video.filename or "video.mp4")
+    try:
+        with upload_path.open("wb") as f:
+            shutil.copyfileobj(video.file, f)
+
+        extract_audio(upload_path, job.source_audio_path)
+        asr_result = ASR_PROVIDER.transcribe(job.source_audio_path)
+        language = normalize_language_code(asr_result.language)
+        if not asr_result.segments:
+            raise HTTPException(status_code=400, detail="Không nhận diện được lời thoại trong video.")
+
+        translated = TRANSLATOR.translate(
+            [segment.source_text for segment in asr_result.segments],
+            source_language=language,
+        )
+        segments = [
+            segment.model_copy(update={"vi_text": vi_text})
+            for segment, vi_text in zip(asr_result.segments, translated)
+        ]
+        job.write_transcript(language=language, segments=segments)
+        return VideoAnalyzeResponse(
+            job_id=job.job_id,
+            language=language,
+            language_name=display_name_for(language),
+            duration_seconds=probe_duration_seconds(upload_path),
+            segments=segments,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/video/render", response_model=VideoRenderResponse)
+def render_video(req: VideoRenderRequest):
+    started_at = time.time()
+    try:
+        job = VIDEO_JOB_STORE.get_job(req.job_id)
+        source_video_path = _find_job_source_video(job)
+        engine = get_tts(req.device)
+        params = _params(req)
+        sample_rate = getattr(engine, "sample_rate", 48000)
+        audio_by_segment = {}
+
+        with inference_lock:
+            for segment in req.segments:
+                text = segment.vi_text.strip()
+                if not text:
+                    continue
+                audio, _chunks_count = _generate_chunks(
+                    engine,
+                    text,
+                    voice_id=req.voice_id,
+                    ref_audio=None,
+                    params=params,
+                    max_chars_per_chunk=req.max_chars_per_chunk,
+                    batch_size=req.batch_size,
+                )
+                audio_by_segment[segment.id] = audio
+
+        from video_audio import build_timeline_audio, write_wav
+
+        timeline = build_timeline_audio(req.segments, audio_by_segment, sample_rate=sample_rate)
+        if len(timeline) == 0:
+            raise HTTPException(status_code=400, detail="Không có nội dung tiếng Việt để xuất video.")
+
+        write_wav(job.dubbed_audio_path, timeline, sample_rate=sample_rate)
+        mux_video(source_video_path, job.dubbed_audio_path, job.output_video_path)
+        elapsed = time.time() - started_at
+        return VideoRenderResponse(
+            video_url=f"/video/{job.job_id}/{job.output_video_path.name}",
+            filename=job.output_video_path.name,
+            duration_seconds=probe_duration_seconds(job.output_video_path),
+            elapsed_seconds=round(elapsed, 3),
+            segments_count=len(req.segments),
+        )
+    except HTTPException:
+        raise
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/video/{job_id}/{filename}")
+def video_file(job_id: str, filename: str):
+    try:
+        job = VIDEO_JOB_STORE.get_job(job_id)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    path = job.dir / filename
+    if not path.exists() or path.suffix.lower() != ".mp4":
+        raise HTTPException(status_code=404, detail="Video file not found")
+    return FileResponse(path, media_type="video/mp4", filename=filename)
 
 
 @app.get("/audio/{filename}")
