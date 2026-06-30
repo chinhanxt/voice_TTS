@@ -787,8 +787,92 @@ body.mode-conversation .conversation-settings-only {
   gap: 20px;
 }
 
+body.mode-video .story-settings-only {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+body.mode-video .conversation-settings-only,
+body.mode-video .story-settings-only .segmented.stacked,
+body.mode-video #cloneBlock {
+  display: none !important;
+}
+
 .hidden {
   display: none !important;
+}
+
+.video-upload-panel,
+.video-transcript-panel,
+.video-result-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.video-meta {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.video-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.video-language-pill {
+  background: var(--primary-light);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-sm);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 800;
+  padding: 4px 8px;
+}
+
+.video-segments {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 52vh;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.video-segment-row {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-page);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.segment-time {
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.segment-source {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.segment-translation {
+  min-height: 82px;
+  resize: vertical;
+}
+
+#videoResult {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #000000;
 }
 
 /* Custom Select Dropdown with Voice Avatar Logo */

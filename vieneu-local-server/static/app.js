@@ -9,11 +9,22 @@ const voiceEl = document.querySelector("#voice");
 const reloadBtn = document.querySelector("#reloadVoices");
 const generateStoryBtn = document.querySelector("#generateStory");
 const generateConversationBtn = document.querySelector("#generateConversation");
+const analyzeVideoBtn = document.querySelector("#analyzeVideo");
+const renderVideoBtn = document.querySelector("#renderVideo");
 const storyView = document.querySelector("#storyView");
 const conversationView = document.querySelector("#conversationView");
+const videoView = document.querySelector("#videoView");
 const presetBlock = document.querySelector("#presetBlock");
 const cloneBlock = document.querySelector("#cloneBlock");
 const speakerRows = document.querySelector("#speakerRows");
+const videoFileEl = document.querySelector("#videoFile");
+const videoMetaEl = document.querySelector("#videoMeta");
+const videoTranscriptPanel = document.querySelector("#videoTranscriptPanel");
+const videoSegmentsEl = document.querySelector("#videoSegments");
+const detectedLanguageEl = document.querySelector("#detectedLanguage");
+const videoResultWrapper = document.querySelector("#videoResultWrapper");
+const videoResultEl = document.querySelector("#videoResult");
+const videoDownloadLink = document.querySelector("#videoDownloadLink");
 
 // Custom player elements
 const customPlayPauseBtn = document.querySelector("#customPlayPauseBtn");
@@ -31,6 +42,8 @@ const speedValueEl = document.querySelector("#speedValue");
 let voices = [];
 let timerId = null;
 let startedAt = 0;
+let currentVideoJobId = null;
+let currentVideoSegments = [];
 
 // Audio context & visualization
 let audioCtx = null;
@@ -66,6 +79,8 @@ function commonSettings() {
 function setBusy(isBusy, text) {
   generateStoryBtn.disabled = isBusy;
   generateConversationBtn.disabled = isBusy;
+  if (analyzeVideoBtn) analyzeVideoBtn.disabled = isBusy;
+  if (renderVideoBtn) renderVideoBtn.disabled = isBusy || !currentVideoJobId;
   if (text) messageEl.textContent = text;
   if (isBusy) {
     startedAt = performance.now();
@@ -96,6 +111,8 @@ function renderResult(result) {
 
 function resetResult() {
   playerEl.removeAttribute("src");
+  if (videoResultEl) videoResultEl.removeAttribute("src");
+  if (videoResultWrapper) videoResultWrapper.classList.add("hidden");
   durationEl.textContent = "--";
   speedEl.textContent = "--";
   chunksEl.textContent = "--";
@@ -418,6 +435,91 @@ async function generateConversation() {
   }
 }
 
+function renderVideoSegments(segments) {
+  videoSegmentsEl.innerHTML = "";
+  currentVideoSegments = segments;
+  segments.forEach((segment, index) => {
+    const row = document.createElement("div");
+    row.className = "video-segment-row";
+    row.dataset.segmentId = segment.id;
+    row.innerHTML = `
+      <div class="segment-time">${formatTime(segment.start)} - ${formatTime(segment.end)}</div>
+      <div class="segment-source"></div>
+      <textarea class="segment-translation" rows="3"></textarea>
+    `;
+    row.querySelector(".segment-source").textContent = segment.source_text;
+    row.querySelector(".segment-translation").value = segment.vi_text || "";
+    row.querySelector(".segment-translation").addEventListener("input", (event) => {
+      currentVideoSegments[index] = {
+        ...currentVideoSegments[index],
+        vi_text: event.target.value,
+      };
+    });
+    videoSegmentsEl.appendChild(row);
+  });
+}
+
+async function analyzeVideo() {
+  resetResult();
+  const file = videoFileEl.files[0];
+  if (!file) {
+    messageEl.textContent = "Vui lòng chọn video trước khi phân tích.";
+    return;
+  }
+  setBusy(true, "Đang tách audio, nhận diện lời thoại và dịch sang tiếng Việt...");
+  try {
+    const form = new FormData();
+    form.set("video", file);
+    const result = await apiJson("/video/analyze", { method: "POST", body: form });
+    currentVideoJobId = result.job_id;
+    detectedLanguageEl.textContent = `${result.language_name || result.language} (${result.language})`;
+    videoMetaEl.textContent = `${file.name} · ${result.duration_seconds ? `${result.duration_seconds.toFixed(1)}s` : "không rõ thời lượng"}`;
+    videoTranscriptPanel.classList.remove("hidden");
+    renderVideoSegments(result.segments);
+    renderVideoBtn.disabled = false;
+    messageEl.textContent = `Đã phân tích ${result.segments.length} phân đoạn.`;
+  } catch (error) {
+    currentVideoJobId = null;
+    renderVideoBtn.disabled = true;
+    messageEl.textContent = `Lỗi: ${error.message}`;
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function renderDubbedVideo() {
+  if (!currentVideoJobId) {
+    messageEl.textContent = "Vui lòng phân tích video trước khi xuất.";
+    return;
+  }
+  setBusy(true, "Đang tạo giọng Việt và xuất video mới...");
+  try {
+    const settings = commonSettings();
+    const result = await apiJson("/video/render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        job_id: currentVideoJobId,
+        voice_id: voiceEl.value || "",
+        segments: currentVideoSegments,
+        ...settings,
+      }),
+    });
+    videoResultEl.src = `${result.video_url}?t=${Date.now()}`;
+    videoDownloadLink.href = videoResultEl.src;
+    videoResultWrapper.classList.remove("hidden");
+    elapsedEl.textContent = `${result.elapsed_seconds}s`;
+    durationEl.textContent = result.duration_seconds ? `${result.duration_seconds}s` : "--";
+    speedEl.textContent = "--";
+    chunksEl.textContent = `${result.segments_count}`;
+    messageEl.textContent = "Đã xuất video.";
+  } catch (error) {
+    messageEl.textContent = `Lỗi: ${error.message}`;
+  } finally {
+    setBusy(false);
+  }
+}
+
 // Tab switcher
 document.querySelectorAll(".tab").forEach((button) => {
   button.addEventListener("click", () => {
@@ -426,10 +528,12 @@ document.querySelectorAll(".tab").forEach((button) => {
     const view = button.dataset.view;
     storyView.classList.toggle("hidden", view !== "story");
     conversationView.classList.toggle("hidden", view !== "conversation");
+    videoView.classList.toggle("hidden", view !== "video");
     
     // Toggle body class for styling layout settings
     document.body.classList.toggle("mode-story", view === "story");
     document.body.classList.toggle("mode-conversation", view === "conversation");
+    document.body.classList.toggle("mode-video", view === "video");
   });
 });
 
@@ -923,6 +1027,18 @@ draw();
 reloadBtn.addEventListener("click", () => loadVoices().then(loadHealth));
 generateStoryBtn.addEventListener("click", generateStory);
 generateConversationBtn.addEventListener("click", generateConversation);
+if (videoFileEl) {
+  videoFileEl.addEventListener("change", () => {
+    const file = videoFileEl.files[0];
+    videoMetaEl.textContent = file ? file.name : "Chưa chọn video.";
+    currentVideoJobId = null;
+    currentVideoSegments = [];
+    videoTranscriptPanel.classList.add("hidden");
+    renderVideoBtn.disabled = true;
+  });
+}
+if (analyzeVideoBtn) analyzeVideoBtn.addEventListener("click", analyzeVideo);
+if (renderVideoBtn) renderVideoBtn.addEventListener("click", renderDubbedVideo);
 
 loadHealth()
   .then(loadVoices)

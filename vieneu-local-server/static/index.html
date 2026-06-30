@@ -213,6 +213,13 @@
             </svg>
             Hội thoại
           </button>
+          <button class="tab" data-view="video" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="23 7 16 12 23 17 23 7"></polygon>
+              <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
+            </svg>
+            Dịch video
+          </button>
         </nav>
 
         <!-- Story Editor -->
@@ -283,6 +290,41 @@ Lan: [cười] Nếu ổn thì sau này bọc qua Tauri cũng nhẹ hơn.</texta
                 </svg>
                 Tạo hội thoại
               </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Video Dubbing Editor -->
+        <div id="videoView" class="editor-block hidden">
+          <div class="card-panel">
+            <div class="video-upload-panel">
+              <span class="editor-title">Video nước ngoài</span>
+              <input id="videoFile" type="file" accept="video/*" />
+              <div id="videoMeta" class="video-meta">Chưa chọn video.</div>
+            </div>
+
+            <div class="video-actions-grid">
+              <button id="analyzeVideo" class="primary-action" type="button">
+                <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <path d="m21 21-4.3-4.3"></path>
+                </svg>
+                Phân tích
+              </button>
+              <button id="renderVideo" class="primary-action" type="button" disabled>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                  <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                </svg>
+                Xuất video
+              </button>
+            </div>
+
+            <div id="videoTranscriptPanel" class="video-transcript-panel hidden">
+              <div class="editor-title-container">
+                <span class="editor-title">Bản dịch tiếng Việt</span>
+                <span id="detectedLanguage" class="video-language-pill">--</span>
+              </div>
+              <div id="videoSegments" class="video-segments"></div>
             </div>
           </div>
         </div>
@@ -357,6 +399,12 @@ Lan: [cười] Nếu ổn thì sau này bọc qua Tauri cũng nhẹ hơn.</texta
             </div>
             
             <audio id="player" class="hidden"></audio>
+          </div>
+
+          <div id="videoResultWrapper" class="video-result-wrapper hidden">
+            <span class="status-label">Video đã xuất</span>
+            <video id="videoResult" controls playsinline></video>
+            <a id="videoDownloadLink" class="ghost-link" href="#" download="vieneu-dubbed.mp4">Tải video</a>
           </div>
 
           <!-- Thông số thống kê -->
