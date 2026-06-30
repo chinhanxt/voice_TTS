@@ -27,6 +27,7 @@ const videoResultEl = document.querySelector("#videoResult");
 const videoDownloadLink = document.querySelector("#videoDownloadLink");
 const videoMinSpeedEl = document.querySelector("#videoMinSpeed");
 const videoMaxSpeedEl = document.querySelector("#videoMaxSpeed");
+const videoTimingWarningEl = document.querySelector("#videoTimingWarning");
 
 // Custom player elements
 const customPlayPauseBtn = document.querySelector("#customPlayPauseBtn");
@@ -46,6 +47,7 @@ let timerId = null;
 let startedAt = 0;
 let currentVideoJobId = null;
 let currentVideoSegments = [];
+let videoTimingHasErrors = false;
 
 // Audio context & visualization
 let audioCtx = null;
@@ -85,11 +87,45 @@ function videoTimingSettings() {
   };
 }
 
+function refreshRenderVideoState() {
+  if (renderVideoBtn) {
+    renderVideoBtn.disabled = !currentVideoJobId || videoTimingHasErrors;
+  }
+}
+
+function validateVideoTiming() {
+  videoTimingHasErrors = false;
+  let warning = "";
+  for (let i = 0; i < currentVideoSegments.length; i++) {
+    const segment = currentVideoSegments[i];
+    const start = Number(segment.start);
+    const end = Number(segment.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      videoTimingHasErrors = true;
+      warning = `Frame ${i + 1} có thời gian bắt đầu/kết thúc chưa hợp lệ.`;
+      break;
+    }
+    if (i > 0) {
+      const previousEnd = Number(currentVideoSegments[i - 1].end);
+      if (Number.isFinite(previousEnd) && start < previousEnd) {
+        videoTimingHasErrors = true;
+        warning = `Frame ${i + 1} bắt đầu lúc ${start.toFixed(2)}s trước khi Frame ${i} kết thúc lúc ${previousEnd.toFixed(2)}s. Audio sẽ bị chồng nếu không sửa.`;
+        break;
+      }
+    }
+  }
+  if (videoTimingWarningEl) {
+    videoTimingWarningEl.textContent = warning;
+    videoTimingWarningEl.classList.toggle("hidden", !warning);
+  }
+  refreshRenderVideoState();
+}
+
 function setBusy(isBusy, text) {
   generateStoryBtn.disabled = isBusy;
   generateConversationBtn.disabled = isBusy;
   if (analyzeVideoBtn) analyzeVideoBtn.disabled = isBusy;
-  if (renderVideoBtn) renderVideoBtn.disabled = isBusy || !currentVideoJobId;
+  if (renderVideoBtn) renderVideoBtn.disabled = isBusy || !currentVideoJobId || videoTimingHasErrors;
   if (text) messageEl.textContent = text;
   if (isBusy) {
     startedAt = performance.now();
@@ -487,6 +523,7 @@ function renderVideoSegments(segments) {
         start: Number(event.target.value || 0),
       };
       updateFrameIds();
+      validateVideoTiming();
     });
     row.querySelector(".segment-end").addEventListener("input", (event) => {
       currentVideoSegments[index] = {
@@ -494,6 +531,7 @@ function renderVideoSegments(segments) {
         end: Number(event.target.value || 0),
       };
       updateFrameIds();
+      validateVideoTiming();
     });
     row.querySelector(".segment-speed").addEventListener("input", (event) => {
       currentVideoSegments[index] = {
@@ -518,6 +556,7 @@ function renderVideoSegments(segments) {
     });
     videoSegmentsEl.appendChild(row);
   });
+  validateVideoTiming();
 }
 
 function splitTextNearMiddle(text) {
@@ -596,6 +635,11 @@ async function analyzeVideo() {
 async function renderDubbedVideo() {
   if (!currentVideoJobId) {
     messageEl.textContent = "Vui lòng phân tích video trước khi xuất.";
+    return;
+  }
+  validateVideoTiming();
+  if (videoTimingHasErrors) {
+    messageEl.textContent = "Vui lòng sửa lỗi timing frame trước khi xuất video.";
     return;
   }
   setBusy(true, "Đang tạo giọng Việt và xuất video mới...");
@@ -1140,6 +1184,8 @@ if (videoFileEl) {
     videoMetaEl.textContent = file ? file.name : "Chưa chọn video.";
     currentVideoJobId = null;
     currentVideoSegments = [];
+    videoTimingHasErrors = false;
+    if (videoTimingWarningEl) videoTimingWarningEl.classList.add("hidden");
     videoTranscriptPanel.classList.add("hidden");
     renderVideoBtn.disabled = true;
   });

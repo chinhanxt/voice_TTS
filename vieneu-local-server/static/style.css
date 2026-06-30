@@ -864,6 +864,18 @@ body.mode-video #cloneBlock {
   letter-spacing: 0.5px;
 }
 
+.video-timing-warning {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-left: 4px solid #f97316;
+  border-radius: var(--radius-sm);
+  color: #9a3412;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+  padding: 10px 12px;
+}
+
 .video-language-pill {
   background: var(--primary-light);
   border: 1px solid var(--primary-border);

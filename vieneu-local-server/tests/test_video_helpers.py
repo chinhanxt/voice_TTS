@@ -48,3 +48,16 @@ class VideoHelperTests(unittest.TestCase):
 
         with self.assertRaises(ValidationError):
             VideoSegment(id="seg_0001", start=5.0, end=4.0, source_text="bad", vi_text="bad")
+
+    def test_render_request_rejects_overlapping_frames(self):
+        from pydantic import ValidationError
+        from video_models import VideoRenderRequest
+
+        with self.assertRaises(ValidationError):
+            VideoRenderRequest(
+                job_id="abc",
+                segments=[
+                    {"id": "seg_0001", "start": 0.0, "end": 4.11, "source_text": "A", "vi_text": "Mot"},
+                    {"id": "seg_0002", "start": 4.08, "end": 8.16, "source_text": "B", "vi_text": "Hai"},
+                ],
+            )

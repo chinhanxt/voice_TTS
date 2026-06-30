@@ -51,6 +51,13 @@ class VideoRenderRequest(BaseModel):
     def validate_timing_speed_order(self):
         if self.timing_min_speed > self.timing_max_speed:
             raise ValueError("timing_min_speed must be less than or equal to timing_max_speed")
+        previous = None
+        for index, segment in enumerate(self.segments):
+            if previous is not None and segment.start < previous.end:
+                raise ValueError(
+                    f"frame {index + 1} starts before frame {index} ends"
+                )
+            previous = segment
         return self
 
 
