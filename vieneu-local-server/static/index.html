@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VieNeu Studio Rieng</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <!-- Header -->
+    <header class="app-header">
+      <div class="logo-area">
+        <div class="logo-icon">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
+          </svg>
+        </div>
+        <div>
+          <span class="eyebrow">VieNeu-TTS v3 Turbo</span>
+          <h1>Studio đọc giọng riêng</h1>
+          <p id="status" class="muted">Đang kết nối server...</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="reloadVoices" type="button" title="Làm mới danh sách giọng">
+          <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l.73-.73" />
+          </svg>
+          Làm mới giọng
+        </button>
+        <a class="ghost-link" href="http://127.0.0.1:7860" target="_blank" rel="noreferrer">
+          <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />
+          </svg>
+          Giao diện gốc
+        </a>
+      </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="app-container">
+      
+      <!-- Cột trái: Cấu hình thiết lập -->
+      <aside class="col-left">
+        <div class="card-panel">
+          <div class="panel-header">
+            <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            <h2>Cấu hình thiết lập</h2>
+          </div>
+
+          <!-- Thiết bị selector -->
+          <div class="form-group">
+            <div class="form-label-with-icon">
+              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="4" width="16" height="16" rx="2" ry="2" />
+                <rect x="9" y="9" width="6" height="6" />
+                <line x1="9" y1="1" x2="9" y2="4" />
+                <line x1="15" y1="1" x2="15" y2="4" />
+                <line x1="9" y1="20" x2="9" y2="23" />
+                <line x1="15" y1="20" x2="15" y2="23" />
+                <line x1="20" y1="9" x2="23" y2="9" />
+                <line x1="20" y1="15" x2="23" y2="15" />
+                <line x1="1" y1="9" x2="4" y2="9" />
+                <line x1="1" y1="15" x2="4" y2="15" />
+              </svg>
+              <span class="field-title">Thiết bị xử lý</span>
+            </div>
+            <div class="segmented" role="radiogroup" aria-label="Thiết bị">
+              <label class="segmented-option">
+                <input type="radio" name="device" value="auto" checked />
+                <span>Tự động</span>
+              </label>
+              <label class="segmented-option">
+                <input type="radio" name="device" value="gpu" />
+                <span>GPU</span>
+              </label>
+              <label class="segmented-option">
+                <input type="radio" name="device" value="cpu" />
+                <span>CPU</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Sliders block -->
+          <div class="form-group">
+            <label for="batchSize">
+              <div class="slider-header">
+                <span class="slider-title">
+                  <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="7" height="9" />
+                    <rect x="14" y="3" width="7" height="5" />
+                    <rect x="14" y="12" width="7" height="9" />
+                    <rect x="3" y="16" width="7" height="5" />
+                  </svg>
+                  Kích thước lô (Batch Size)
+                </span>
+                <span id="batchSizeValue" class="slider-val">32</span>
+              </div>
+              <input id="batchSize" type="range" value="32" min="1" max="32" step="1" />
+            </label>
+          </div>
+
+          <div class="form-group">
+            <label for="temperature">
+              <div class="slider-header">
+                <span class="slider-title">
+                  <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z" />
+                  </svg>
+                  Độ sáng tạo (Temperature)
+                </span>
+                <span id="temperatureValue" class="slider-val">0.8</span>
+              </div>
+              <input id="temperature" type="range" value="0.8" min="0.1" max="2.0" step="0.1" />
+            </label>
+          </div>
+
+          <div class="form-group">
+            <label for="maxChars">
+              <div class="slider-header">
+                <span class="slider-title">
+                  <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="21" y1="10" x2="7" y2="10" />
+                    <line x1="21" y1="6" x2="3" y2="6" />
+                    <line x1="21" y1="14" x2="3" y2="14" />
+                    <line x1="21" y1="18" x2="7" y2="18" />
+                  </svg>
+                  Kí tự tối đa / phân đoạn
+                </span>
+                <span id="maxCharsValue" class="slider-val">256</span>
+              </div>
+              <input id="maxChars" type="range" value="256" min="64" max="1000" step="16" />
+            </label>
+          </div>
+
+          <!-- Mode-specific setting container: Story settings -->
+          <div class="story-settings-only">
+            <div class="form-group divider-top">
+              <div class="form-label-with-icon">
+                <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
+                </svg>
+                <span class="field-title">Nguồn giọng đọc</span>
+              </div>
+              <div class="segmented stacked" role="radiogroup" aria-label="Nguồn giọng">
+                <label class="segmented-option">
+                  <input type="radio" name="voiceMode" value="preset" checked />
+                  <span>Giọng mẫu sẵn có</span>
+                </label>
+                <label class="segmented-option">
+                  <input type="radio" name="voiceMode" value="clone" />
+                  <span>Nhân bản giọng nói (Clone)</span>
+                </label>
+              </div>
+            </div>
+
+            <div id="presetBlock" class="form-group">
+              <span class="field-title">Danh sách giọng mẫu</span>
+              <select id="voice"></select>
+            </div>
+
+            <div id="cloneBlock" class="form-group hidden">
+              <label for="refAudio">
+                <span class="field-title">Tệp âm thanh mẫu (3-5 giây)</span>
+                <div class="file-upload-wrapper">
+                  <input id="refAudio" type="file" accept="audio/*" />
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <!-- Mode-specific setting container: Conversation settings -->
+          <div class="conversation-settings-only">
+            <div class="form-group divider-top">
+              <div class="form-label-with-icon">
+                <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                </svg>
+                <span class="field-title">Cấu hình nhân vật</span>
+              </div>
+              <div id="speakerRows" class="speaker-list"></div>
+            </div>
+          </div>
+
+        </div>
+      </aside>
+
+      <!-- Cột giữa: Màn nhập văn bản -->
+      <section class="col-center">
+        <!-- Tabs -->
+        <nav class="tabs-container" aria-label="Chế độ">
+          <button class="tab active" data-view="story" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+            </svg>
+            Đọc truyện
+          </button>
+          <button class="tab" data-view="conversation" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            Hội thoại
+          </button>
+        </nav>
+
+        <!-- Story Editor -->
+        <div id="storyView" class="editor-block">
+          <div class="card-panel">
+            <div class="editor-textarea-wrapper">
+              <div class="editor-title-container">
+                <span class="editor-title" style="margin-bottom: 0;">Văn bản nhập vào</span>
+                <div class="emotion-dropdown-wrapper">
+                  <button class="emotion-trigger-btn" type="button" title="Chèn nhanh cảm xúc">
+                    <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
+                      <line x1="9" y1="9" x2="9.01" y2="9"></line>
+                      <line x1="15" y1="9" x2="15.01" y2="9"></line>
+                    </svg>
+                  </button>
+                  <div class="emotion-popover hidden" data-target="storyText">
+                    <button class="emotion-chip-sm" data-tag="[cười]" type="button">[cười]</button>
+                    <button class="emotion-chip-sm" data-tag="[thở dài]" type="button">[thở dài]</button>
+                    <button class="emotion-chip-sm" data-tag="[hắng giọng]" type="button">[hắng giọng]</button>
+                  </div>
+                </div>
+              </div>
+              <textarea id="storyText" rows="18">[cười] Xin chào, đây là trang riêng đang gọi VieNeu-TTS v3 Turbo. [thở dài] Mình sẽ xây giao diện này độc lập để không đụng vào UI gốc.</textarea>
+            </div>
+            <div class="editor-actions">
+              <button id="generateStory" class="primary-action" type="button">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                  <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                </svg>
+                Tạo âm thanh
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Conversation Editor -->
+        <div id="conversationView" class="editor-block hidden">
+          <div class="card-panel">
+            <div class="editor-textarea-wrapper">
+              <div class="editor-title-container">
+                <span class="editor-title" style="margin-bottom: 0;">Kịch bản hội thoại</span>
+                <div class="emotion-dropdown-wrapper">
+                  <button class="emotion-trigger-btn" type="button" title="Chèn nhanh cảm xúc">
+                    <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
+                      <line x1="9" y1="9" x2="9.01" y2="9"></line>
+                      <line x1="15" y1="9" x2="15.01" y2="9"></line>
+                    </svg>
+                  </button>
+                  <div class="emotion-popover hidden" data-target="conversationText">
+                    <button class="emotion-chip-sm" data-tag="[cười]" type="button">[cười]</button>
+                    <button class="emotion-chip-sm" data-tag="[thở dài]" type="button">[thở dài]</button>
+                    <button class="emotion-chip-sm" data-tag="[hắng giọng]" type="button">[hắng giọng]</button>
+                  </div>
+                </div>
+              </div>
+              <textarea id="conversationText" rows="18">Lan: Chào Minh, hôm nay mình test giao diện riêng cho VieNeu nhé.
+Minh: Ổn đó. Mình dùng preset khác nhau để nghe rõ từng vai.
+Lan: [cười] Nếu ổn thì sau này bọc qua Tauri cũng nhẹ hơn.</textarea>
+            </div>
+            <div class="editor-actions">
+              <button id="generateConversation" class="primary-action" type="button">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                  <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                </svg>
+                Tạo hội thoại
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cột phải: Kết quả đầu ra -->
+      <section class="col-right">
+        <div class="card-panel result-card">
+          <div class="panel-header">
+            <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            </svg>
+            <h2>Kết quả đầu ra</h2>
+          </div>
+
+          <!-- Trạng thái -->
+          <div class="status-box">
+            <span class="status-label">Trạng thái hệ thống</span>
+            <p id="message" class="status-msg">Chưa có tác vụ nào.</p>
+          </div>
+
+          <!-- Custom Waveform Player (sợi dây audio) -->
+          <div class="player-wrapper">
+            <span class="status-label">Trình phát âm thanh</span>
+            
+            <div class="custom-player">
+              <div class="visualizer-container">
+                <canvas id="visualizer"></canvas>
+              </div>
+              
+              <div class="player-controls-grid">
+                <!-- Row 1 -->
+                <button id="customPlayPauseBtn" class="play-pause-btn" type="button" aria-label="Phát/Tạm dừng">
+                  <svg class="icon-play" viewBox="0 0 24 24" width="16" height="16">
+                    <polygon points="5 3 19 12 5 21 5 3" fill="currentColor"></polygon>
+                  </svg>
+                  <svg class="icon-pause hidden" viewBox="0 0 24 24" width="16" height="16">
+                    <rect x="6" y="4" width="4" height="16" fill="currentColor"></rect>
+                    <rect x="14" y="4" width="4" height="16" fill="currentColor"></rect>
+                  </svg>
+                </button>
+                
+                <input id="seekBar" class="seek-slider" type="range" min="0" max="100" step="0.1" value="0" />
+                
+                <div class="time-display-wrapper">
+                  <span id="currentTime" class="time-display">0:00</span>
+                  <span class="time-separator">/</span>
+                  <span id="totalDuration" class="time-display">0:00</span>
+                </div>
+                
+                <!-- Row 2 -->
+                <button id="customDownloadBtn" class="download-btn" type="button" aria-label="Tải về" title="Tải về" disabled>
+                  <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                </button>
+                
+                <input id="speedBar" class="speed-slider" type="range" min="0.5" max="2.0" step="0.1" value="1.0" aria-label="Tốc độ phát" />
+                
+                <div class="speed-info-wrapper">
+                  <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round" class="icon-speed">
+                    <circle cx="12" cy="12" r="10" />
+                    <polyline points="12 6 12 12 16 14" />
+                  </svg>
+                  <span id="speedValue" class="speed-display">1.0x</span>
+                </div>
+              </div>
+            </div>
+            
+            <audio id="player" class="hidden"></audio>
+          </div>
+
+          <!-- Thông số thống kê -->
+          <div class="stats-box">
+            <span class="status-label">Thông số kỹ thuật</span>
+            <div class="stats-grid">
+              <div class="stat-item">
+                <span class="stat-lbl">Thời gian xử lý</span>
+                <span id="elapsed" class="stat-val">--</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-lbl">Thời lượng</span>
+                <span id="duration" class="stat-val">--</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-lbl">Tốc độ tạo</span>
+                <span id="speed" class="stat-val">--</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-lbl">Số phân đoạn</span>
+                <span id="chunks" class="stat-val">--</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Modal chọn giọng đọc -->
+    <div id="voiceModal" class="modal-overlay hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>Chọn giọng đọc</h3>
+          <button id="closeVoiceModalBtn" class="modal-close-btn" type="button" aria-label="Đóng">
+            <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <div class="modal-search-wrapper">
+          <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2.5" fill="none">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="text" id="voiceSearchInput" placeholder="Tìm kiếm giọng nói..." autocomplete="off" />
+        </div>
+        <div class="modal-body">
+          <div id="voiceModalGrid" class="voice-modal-grid">
+            <!-- Dynamically populated via JS -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Slash Command Menu -->
+    <div id="slashMenu" class="slash-menu hidden">
+      <div class="slash-menu-label">Phong cách đoạn</div>
+      <div class="slash-menu-item selected" data-tag="[natural]" data-type="style" data-label="tự nhiên natural">
+        <span>Tự nhiên</span><kbd>Tab</kbd>
+      </div>
+      <div class="slash-menu-item" data-tag="[storytelling]" data-type="style" data-label="kể chuyện storytelling">
+        <span>Kể chuyện</span><kbd>Tab</kbd>
+      </div>
+      <div class="slash-menu-label">Hiệu ứng giọng</div>
+      <div class="slash-menu-item" data-tag="[cười]" data-type="effect" data-label="cười cuoi">
+        <span>Cười</span><kbd>Tab</kbd>
+      </div>
+      <div class="slash-menu-item" data-tag="[thở dài]" data-type="effect" data-label="thở dài tho dai">
+        <span>Thở dài</span><kbd>Tab</kbd>
+      </div>
+      <div class="slash-menu-item" data-tag="[hắng giọng]" data-type="effect" data-label="hắng giọng hang giong">
+        <span>Hắng giọng</span><kbd>Tab</kbd>
+      </div>
+    </div>
+
+    <script src="/tagInsertion.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,33 @@
+# Virtual environments
+.venv/
+.xpu_venv/
+venv/
+ENV/
+.venv*/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Node / JS
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Editor/Tools local configurations
+.kilocode/
+.omc/
+.run/
+
+# OS/System files
+.DS_Store
+Thumbs.db
+
+# Project outputs & local configs
+outputs/
+*.wav
+*.mp3
+.env
+*.log

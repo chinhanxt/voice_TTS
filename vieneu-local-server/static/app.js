@@ -1,0 +1,931 @@
+const statusEl = document.querySelector("#status");
+const messageEl = document.querySelector("#message");
+const playerEl = document.querySelector("#player");
+const elapsedEl = document.querySelector("#elapsed");
+const durationEl = document.querySelector("#duration");
+const speedEl = document.querySelector("#speed");
+const chunksEl = document.querySelector("#chunks");
+const voiceEl = document.querySelector("#voice");
+const reloadBtn = document.querySelector("#reloadVoices");
+const generateStoryBtn = document.querySelector("#generateStory");
+const generateConversationBtn = document.querySelector("#generateConversation");
+const storyView = document.querySelector("#storyView");
+const conversationView = document.querySelector("#conversationView");
+const presetBlock = document.querySelector("#presetBlock");
+const cloneBlock = document.querySelector("#cloneBlock");
+const speakerRows = document.querySelector("#speakerRows");
+
+// Custom player elements
+const customPlayPauseBtn = document.querySelector("#customPlayPauseBtn");
+const seekBar = document.querySelector("#seekBar");
+const currentTimeEl = document.querySelector("#currentTime");
+const totalDurationEl = document.querySelector("#totalDuration");
+const playIcon = customPlayPauseBtn.querySelector(".icon-play");
+const pauseIcon = customPlayPauseBtn.querySelector(".icon-pause");
+const canvas = document.querySelector("#visualizer");
+const ctx = canvas.getContext("2d");
+const customDownloadBtn = document.querySelector("#customDownloadBtn");
+const speedBar = document.querySelector("#speedBar");
+const speedValueEl = document.querySelector("#speedValue");
+
+let voices = [];
+let timerId = null;
+let startedAt = 0;
+
+// Audio context & visualization
+let audioCtx = null;
+let analyser = null;
+let sourceNode = null;
+let animationId = null;
+
+async function apiJson(path, options = {}) {
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    let detail = await response.text();
+    try {
+      detail = JSON.parse(detail).detail || detail;
+    } catch (_) {}
+    throw new Error(detail || `HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
+function selectedValue(name) {
+  return document.querySelector(`input[name="${name}"]:checked`)?.value;
+}
+
+function commonSettings() {
+  return {
+    device: selectedValue("device"),
+    batch_size: Number(document.querySelector("#batchSize").value),
+    max_chars_per_chunk: Number(document.querySelector("#maxChars").value),
+    temperature: Number(document.querySelector("#temperature").value),
+  };
+}
+
+function setBusy(isBusy, text) {
+  generateStoryBtn.disabled = isBusy;
+  generateConversationBtn.disabled = isBusy;
+  if (text) messageEl.textContent = text;
+  if (isBusy) {
+    startedAt = performance.now();
+    timerId = setInterval(() => {
+      const elapsed = (performance.now() - startedAt) / 1000;
+      elapsedEl.textContent = `${elapsed.toFixed(1)}s`;
+    }, 200);
+  } else if (timerId) {
+    clearInterval(timerId);
+    timerId = null;
+  }
+}
+
+function renderResult(result) {
+  playerEl.src = `${result.audio_url}?t=${Date.now()}`;
+  // Set the playback rate based on the speed slider
+  playerEl.playbackRate = parseFloat(speedBar.value);
+  
+  elapsedEl.textContent = `${result.elapsed_seconds}s`;
+  durationEl.textContent = `${result.duration_seconds}s`;
+  speedEl.textContent = `${result.realtime_factor}x`;
+  chunksEl.textContent = `${result.chunks_count}`;
+  messageEl.textContent = "Hoàn tất.";
+  
+  // Enable the download button
+  customDownloadBtn.disabled = false;
+}
+
+function resetResult() {
+  playerEl.removeAttribute("src");
+  durationEl.textContent = "--";
+  speedEl.textContent = "--";
+  chunksEl.textContent = "--";
+  
+  // Reset custom player
+  seekBar.value = 0;
+  seekBar.style.background = `linear-gradient(to right, #7c3aed 0%, #e9e6fa 0%)`;
+  currentTimeEl.textContent = "0:00";
+  totalDurationEl.textContent = "0:00";
+  playIcon.classList.remove("hidden");
+  pauseIcon.classList.add("hidden");
+  
+  // Disable the download button
+  customDownloadBtn.disabled = true;
+}
+
+async function loadHealth() {
+  const health = await apiJson("/health");
+  const engine = health.engine_device ? `${health.engine} / ${health.engine_device}` : health.engine;
+  statusEl.textContent = `${health.model} · ${engine || "chưa load"} · thiết bị ${health.active_device}`;
+}
+
+function getAvatarGradient(name) {
+  const nameClean = (name || "").trim().toLowerCase();
+  if (nameClean.includes("lan")) {
+    return "linear-gradient(135deg, #f43f5e, #ec4899)"; // rose-pink
+  } else if (nameClean.includes("minh")) {
+    return "linear-gradient(135deg, #2563eb, #06b6d4)"; // blue-cyan
+  } else if (nameClean.includes("phương") || nameClean.includes("phuong")) {
+    return "linear-gradient(135deg, #8b5cf6, #6366f1)"; // violet-indigo
+  } else if (nameClean.includes("dũng") || nameClean.includes("dung")) {
+    return "linear-gradient(135deg, #f97316, #eab308)"; // orange-yellow
+  } else if (nameClean.includes("nữ") || nameClean.includes("nu")) {
+    return "linear-gradient(135deg, #ec4899, #f43f5e)";
+  } else if (nameClean.includes("nam")) {
+    return "linear-gradient(135deg, #3b82f6, #1d4ed8)";
+  }
+  return "linear-gradient(135deg, #7c3aed, #c084fc)"; // Default purple-violet
+}
+
+let currentActiveSelect = null;
+let currentOnSelectCallback = null;
+
+function openVoiceSelectorModal(selectEl, onSelectCallback) {
+  currentActiveSelect = selectEl;
+  currentOnSelectCallback = onSelectCallback;
+  
+  const modal = document.getElementById("voiceModal");
+  const searchInput = document.getElementById("voiceSearchInput");
+  
+  if (searchInput) {
+    searchInput.value = "";
+  }
+  if (modal) {
+    modal.classList.remove("hidden");
+    setTimeout(() => {
+      searchInput.focus();
+    }, 50);
+  }
+  
+  renderVoiceModalItems("");
+}
+
+function renderVoiceModalItems(filterText) {
+  const grid = document.getElementById("voiceModalGrid");
+  if (!grid || !currentActiveSelect) return;
+  
+  grid.innerHTML = "";
+  const query = (filterText || "").trim().toLowerCase();
+  
+  Array.from(currentActiveSelect.options).forEach((opt) => {
+    const text = opt.textContent || "";
+    const val = opt.value;
+    
+    // Filter matches name or description
+    if (query && !text.toLowerCase().includes(query)) {
+      return;
+    }
+    
+    const isSelected = (val === currentActiveSelect.value);
+    
+    const item = document.createElement("div");
+    item.className = `voice-modal-item ${isSelected ? "selected" : ""}`;
+    
+    // Parse name and description
+    let nameText = text;
+    let descText = "";
+    const parts = text.split(/ - | — |-/);
+    if (parts.length > 1) {
+      nameText = parts[0].trim();
+      descText = parts.slice(1).join(" - ").trim();
+    }
+    
+    // Avatar
+    const avatar = document.createElement("div");
+    avatar.className = "voice-avatar";
+    avatar.textContent = nameText ? nameText.trim().charAt(0).toUpperCase() : "?";
+    avatar.style.background = getAvatarGradient(text);
+    
+    // Info block
+    const info = document.createElement("div");
+    info.className = "voice-info";
+    
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "voice-name";
+    nameSpan.textContent = nameText;
+    
+    const descSpan = document.createElement("span");
+    descSpan.className = "voice-desc";
+    descSpan.textContent = descText;
+    
+    info.appendChild(nameSpan);
+    info.appendChild(descSpan);
+    
+    // Checkmark indicator
+    const indicator = document.createElement("div");
+    indicator.className = "select-indicator";
+    indicator.innerHTML = `
+      <svg viewBox="0 0 24 24" width="10" height="10" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="20 6 9 17 4 12"></polyline>
+      </svg>
+    `;
+    
+    item.appendChild(avatar);
+    item.appendChild(info);
+    item.appendChild(indicator);
+    
+    item.addEventListener("click", () => {
+      currentActiveSelect.value = val;
+      if (currentOnSelectCallback) {
+        currentOnSelectCallback(val, text);
+      }
+      currentActiveSelect.dispatchEvent(new Event("change"));
+      document.getElementById("voiceModal").classList.add("hidden");
+    });
+    
+    grid.appendChild(item);
+  });
+}
+
+function setupCustomSelect(selectEl) {
+  // Clear any existing custom select next to it
+  let wrapper = selectEl.nextElementSibling;
+  if (wrapper && wrapper.classList.contains("custom-select")) {
+    wrapper.remove();
+  }
+  
+  selectEl.classList.add("hidden");
+  
+  wrapper = document.createElement("div");
+  wrapper.className = "custom-select";
+  
+  const trigger = document.createElement("div");
+  trigger.className = "custom-select-trigger";
+  
+  const avatar = document.createElement("div");
+  avatar.className = "voice-avatar";
+  
+  const nameSpan = document.createElement("span");
+  nameSpan.className = "voice-name-span";
+  
+  const chevron = document.createElement("span");
+  chevron.className = "chevron-icon-wrapper";
+  chevron.innerHTML = `
+    <svg class="chevron-icon" viewBox="0 0 24 24" width="16" height="16">
+      <polyline points="6 9 12 15 18 9"></polyline>
+    </svg>
+  `;
+  
+  trigger.appendChild(avatar);
+  trigger.appendChild(nameSpan);
+  trigger.appendChild(chevron);
+  
+  wrapper.appendChild(trigger);
+  selectEl.parentNode.insertBefore(wrapper, selectEl.nextSibling);
+  
+  const updateTrigger = (val, text) => {
+    nameSpan.textContent = text;
+    avatar.textContent = text ? text.trim().charAt(0).toUpperCase() : "?";
+    avatar.style.background = getAvatarGradient(text);
+  };
+  
+  const selectedOpt = selectEl.options[selectEl.selectedIndex] || selectEl.options[0];
+  if (selectedOpt) {
+    updateTrigger(selectedOpt.value, selectedOpt.textContent);
+  }
+  
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openVoiceSelectorModal(selectEl, (val, text) => {
+      updateTrigger(val, text);
+    });
+  });
+}
+
+// Modal event listeners
+const voiceModalEl = document.getElementById("voiceModal");
+const closeVoiceModalBtn = document.getElementById("closeVoiceModalBtn");
+const voiceSearchInputEl = document.getElementById("voiceSearchInput");
+
+if (closeVoiceModalBtn) {
+  closeVoiceModalBtn.addEventListener("click", () => {
+    voiceModalEl.classList.add("hidden");
+  });
+}
+
+if (voiceModalEl) {
+  voiceModalEl.addEventListener("click", (e) => {
+    if (e.target === voiceModalEl) {
+      voiceModalEl.classList.add("hidden");
+    }
+  });
+}
+
+if (voiceSearchInputEl) {
+  voiceSearchInputEl.addEventListener("input", (e) => {
+    renderVoiceModalItems(e.target.value);
+  });
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && voiceModalEl && !voiceModalEl.classList.contains("hidden")) {
+    voiceModalEl.classList.add("hidden");
+  }
+});
+
+function fillSelect(select, selected) {
+  select.innerHTML = "";
+  for (const voice of voices) {
+    const option = document.createElement("option");
+    option.value = voice.id;
+    option.textContent = voice.name;
+    select.appendChild(option);
+  }
+  if (selected) select.value = selected;
+  setupCustomSelect(select);
+}
+
+function renderSpeakerRows() {
+  const defaults = [
+    ["Lan", voices[0]?.id],
+    ["Minh", voices[1]?.id],
+    ["Phương", voices[2]?.id],
+    ["Dũng", voices[3]?.id],
+  ];
+  speakerRows.innerHTML = "";
+  for (const [name, voice] of defaults) {
+    const row = document.createElement("div");
+    row.className = "speaker-row";
+    row.innerHTML = `
+      <input class="speaker-name" value="${name}" aria-label="Tên speaker" />
+      <select class="speaker-voice" aria-label="Giọng speaker"></select>
+    `;
+    speakerRows.appendChild(row);
+    fillSelect(row.querySelector(".speaker-voice"), voice);
+  }
+}
+
+async function loadVoices() {
+  const data = await apiJson("/voices");
+  voices = data.voices;
+  fillSelect(voiceEl, voices[0]?.id);
+  renderSpeakerRows();
+}
+
+async function generateStory() {
+  resetResult();
+  setBusy(true, "Đang xử lý tạo giọng đọc truyện...");
+  try {
+    const form = new FormData();
+    const mode = selectedValue("voiceMode");
+    const settings = commonSettings();
+    form.set("mode", mode);
+    form.set("text", document.querySelector("#storyText").value);
+    form.set("voice_id", voiceEl.value || "");
+    form.set("device", settings.device);
+    form.set("batch_size", settings.batch_size);
+    form.set("max_chars_per_chunk", settings.max_chars_per_chunk);
+    form.set("temperature", settings.temperature);
+    if (mode === "clone") {
+      const file = document.querySelector("#refAudio").files[0];
+      if (!file) throw new Error("Vui lòng chọn tệp âm thanh mẫu trước khi nhân bản giọng nói.");
+      form.set("ref_audio", file);
+    }
+    const result = await apiJson("/tts-form", { method: "POST", body: form });
+    renderResult(result);
+    await loadHealth();
+  } catch (error) {
+    messageEl.textContent = `Lỗi: ${error.message}`;
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function generateConversation() {
+  resetResult();
+  setBusy(true, "Đang xử lý tạo giọng hội thoại...");
+  try {
+    const settings = commonSettings();
+    const speakers = [...document.querySelectorAll(".speaker-row")].map((row) => ({
+      speaker: row.querySelector(".speaker-name").value.trim(),
+      voice_id: row.querySelector(".speaker-voice").value,
+    })).filter((item) => item.speaker && item.voice_id);
+    const result = await apiJson("/conversation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        script: document.querySelector("#conversationText").value,
+        speakers,
+        ...settings,
+      }),
+    });
+    renderResult(result);
+    messageEl.textContent = `Đã hoàn tất ${result.turns_count} lượt hội thoại.`;
+    await loadHealth();
+  } catch (error) {
+    messageEl.textContent = `Lỗi: ${error.message}`;
+  } finally {
+    setBusy(false);
+  }
+}
+
+// Tab switcher
+document.querySelectorAll(".tab").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((tab) => tab.classList.remove("active"));
+    button.classList.add("active");
+    const view = button.dataset.view;
+    storyView.classList.toggle("hidden", view !== "story");
+    conversationView.classList.toggle("hidden", view !== "conversation");
+    
+    // Toggle body class for styling layout settings
+    document.body.classList.toggle("mode-story", view === "story");
+    document.body.classList.toggle("mode-conversation", view === "conversation");
+  });
+});
+
+document.querySelectorAll('input[name="voiceMode"]').forEach((input) => {
+  input.addEventListener("change", () => {
+    const clone = selectedValue("voiceMode") === "clone";
+    presetBlock.classList.toggle("hidden", clone);
+    cloneBlock.classList.toggle("hidden", !clone);
+  });
+});
+
+// Custom Sliders value listener
+const batchSizeInput = document.querySelector("#batchSize");
+const batchSizeValue = document.querySelector("#batchSizeValue");
+const temperatureInput = document.querySelector("#temperature");
+const temperatureValue = document.querySelector("#temperatureValue");
+const maxCharsInput = document.querySelector("#maxChars");
+const maxCharsValue = document.querySelector("#maxCharsValue");
+
+function updateSliderValues() {
+  batchSizeValue.textContent = batchSizeInput.value;
+  temperatureValue.textContent = temperatureInput.value;
+  maxCharsValue.textContent = maxCharsInput.value;
+}
+
+batchSizeInput.addEventListener("input", updateSliderValues);
+temperatureInput.addEventListener("input", updateSliderValues);
+maxCharsInput.addEventListener("input", updateSliderValues);
+
+// Custom Player Event Listeners
+customPlayPauseBtn.addEventListener("click", () => {
+  if (!playerEl.src) return;
+  if (playerEl.paused) {
+    playerEl.play();
+  } else {
+    playerEl.pause();
+  }
+});
+
+playerEl.addEventListener("play", () => {
+  playIcon.classList.add("hidden");
+  pauseIcon.classList.remove("hidden");
+  initVisualizer();
+  if (audioCtx && audioCtx.state === "suspended") {
+    audioCtx.resume();
+  }
+  // Enforce playback rate from speed slider when starting playback
+  playerEl.playbackRate = parseFloat(speedBar.value);
+});
+
+playerEl.addEventListener("pause", () => {
+  playIcon.classList.remove("hidden");
+  pauseIcon.classList.add("hidden");
+});
+
+playerEl.addEventListener("ended", () => {
+  playIcon.classList.remove("hidden");
+  pauseIcon.classList.add("hidden");
+});
+
+playerEl.addEventListener("timeupdate", () => {
+  if (!playerEl.duration) return;
+  const pct = (playerEl.currentTime / playerEl.duration) * 100;
+  seekBar.value = pct;
+  seekBar.style.background = `linear-gradient(to right, var(--primary) ${pct}%, #e9e6fa ${pct}%)`;
+  currentTimeEl.textContent = formatTime(playerEl.currentTime);
+});
+
+playerEl.addEventListener("durationchange", () => {
+  totalDurationEl.textContent = formatTime(playerEl.duration);
+});
+
+seekBar.addEventListener("input", () => {
+  if (!playerEl.duration) return;
+  const targetTime = (seekBar.value / 100) * playerEl.duration;
+  playerEl.currentTime = targetTime;
+  seekBar.style.background = `linear-gradient(to right, var(--primary) ${seekBar.value}%, #e9e6fa ${seekBar.value}%)`;
+  currentTimeEl.textContent = formatTime(targetTime);
+});
+
+// Speed Slider Listener
+speedBar.addEventListener("input", () => {
+  const speed = parseFloat(speedBar.value);
+  speedValueEl.textContent = `${speed.toFixed(1)}x`;
+  playerEl.playbackRate = speed;
+  const pct = ((speed - 0.5) / 1.5) * 100;
+  speedBar.style.background = `linear-gradient(to right, var(--primary) ${pct}%, #e9e6fa ${pct}%)`;
+});
+
+// Download Button Listener
+customDownloadBtn.addEventListener("click", () => {
+  if (!playerEl.src) return;
+  const a = document.createElement("a");
+  a.href = playerEl.src;
+  a.download = "vieneu_audio.wav";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+});
+
+function formatTime(secs) {
+  if (isNaN(secs)) return "0:00";
+  const m = Math.floor(secs / 60);
+  const s = Math.floor(secs % 60);
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+// Canvas sizing & state
+let width = 500;
+let height = 100;
+let smoothedVolume = 0;
+let phaseOffset = 0;
+
+function resizeCanvas() {
+  if (!canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  width = rect.width || 500;
+  height = rect.height || 100;
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  ctx.scale(dpr, dpr);
+}
+
+// Listen for resize
+window.addEventListener("resize", resizeCanvas);
+
+// Waveform Canvas visualizer logic
+function initVisualizer() {
+  if (audioCtx) return;
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AudioContext();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    sourceNode = audioCtx.createMediaElementSource(playerEl);
+    sourceNode.connect(analyser);
+    analyser.connect(audioCtx.destination);
+  } catch (e) {
+    console.error("Failed to initialize Web Audio API:", e);
+  }
+}
+
+const siriWaves = [
+  { frequency: 0.015, amplitude: 22, speed: 0.08, color: "rgba(124, 58, 237, 0.65)", stroke: 2 }, // Purple
+  { frequency: 0.025, amplitude: 16, speed: -0.05, color: "rgba(236, 72, 153, 0.55)", stroke: 1.2 }, // Pink
+  { frequency: 0.012, amplitude: 12, speed: 0.06, color: "rgba(6, 182, 212, 0.5)", stroke: 1 }, // Cyan
+  { frequency: 0.03, amplitude: 8, speed: -0.07, color: "rgba(139, 92, 246, 0.35)", stroke: 0.8 } // Light violet
+];
+
+function draw() {
+  requestAnimationFrame(draw);
+  
+  let targetVolume = 0;
+  let isPlaying = analyser && !playerEl.paused;
+  
+  const bufferLength = analyser ? analyser.frequencyBinCount : 0;
+  const dataArray = analyser ? new Uint8Array(bufferLength) : null;
+  
+  if (isPlaying) {
+    analyser.getByteFrequencyData(dataArray);
+    let sum = 0;
+    for (let i = 0; i < bufferLength; i++) {
+      sum += dataArray[i];
+    }
+    targetVolume = sum / bufferLength / 180; // normalized scale
+    if (targetVolume > 1) targetVolume = 1;
+  } else {
+    // breathing animation when idle/paused
+    targetVolume = 0.03;
+  }
+  
+  // smooth the volume parameter for ultimate fluid animation
+  smoothedVolume = smoothedVolume * 0.88 + targetVolume * 0.12;
+  
+  ctx.clearRect(0, 0, width, height);
+  
+  // iPhone Siri style multi-overlapping waves
+  ctx.globalCompositeOperation = "screen";
+  phaseOffset += 0.02 + smoothedVolume * 0.05;
+  
+  siriWaves.forEach((wave) => {
+    ctx.beginPath();
+    ctx.lineWidth = wave.stroke;
+    ctx.strokeStyle = wave.color;
+    ctx.shadowBlur = isPlaying ? 4 : 0;
+    ctx.shadowColor = wave.color;
+    
+    const currentPhase = phaseOffset * (wave.speed > 0 ? 1 : -1) * Math.abs(wave.speed) * 10;
+    
+    for (let x = 0; x <= width; x += 3) {
+      // Bell-curve damping window (0 at sides, 1 in the middle)
+      const edgeMultiplier = Math.sin((x / width) * Math.PI);
+      const y = Math.sin(x * wave.frequency + currentPhase)
+                * wave.amplitude
+                * (0.15 + smoothedVolume * 2.5) // scale size with audio volume
+                * edgeMultiplier
+                + (height / 2);
+                
+      if (x === 0) {
+        ctx.moveTo(x, y);
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.stroke();
+  });
+}
+
+// Caret coordinates calculator for Slash Command positioning
+function getCaretCoordinates(textarea, position) {
+  const div = document.createElement("div");
+  const style = window.getComputedStyle(textarea);
+  
+  const properties = [
+    "fontFamily", "fontSize", "fontWeight", "fontStyle",
+    "letterSpacing", "lineHeight", "padding", "border",
+    "boxSizing", "width", "height", "textTransform",
+    "wordBreak", "wordWrap", "whiteSpace"
+  ];
+  
+  properties.forEach(prop => {
+    div.style[prop] = style[prop];
+  });
+  
+  div.style.position = "absolute";
+  div.style.visibility = "hidden";
+  div.style.overflow = "hidden";
+  div.style.whiteSpace = "pre-wrap";
+  div.style.wordWrap = "break-word";
+  
+  const text = textarea.value.substring(0, position);
+  div.textContent = text;
+  
+  const span = document.createElement("span");
+  span.textContent = "/";
+  div.appendChild(span);
+  
+  document.body.appendChild(div);
+  
+  const textareaRect = textarea.getBoundingClientRect();
+  const spanRect = span.getBoundingClientRect();
+  const divRect = div.getBoundingClientRect();
+  
+  const top = spanRect.top - divRect.top;
+  const left = spanRect.left - divRect.left;
+  
+  document.body.removeChild(div);
+  
+  return {
+    top: textareaRect.top + window.scrollY + top - textarea.scrollTop,
+    left: textareaRect.left + window.scrollX + left
+  };
+}
+
+// Slash Command Menu Logic
+const slashMenu = document.getElementById("slashMenu");
+const slashItems = Array.from(document.querySelectorAll(".slash-menu-item"));
+let activeTextarea = null;
+let slashIndex = -1;
+let selectedItemIndex = 0;
+
+function showSlashMenu(textarea, index) {
+  activeTextarea = textarea;
+  slashIndex = index;
+  selectedItemIndex = 0;
+  
+  slashItems.forEach(item => {
+    item.style.display = "flex";
+  });
+  
+  const coords = getCaretCoordinates(textarea, index + 1);
+  slashMenu.style.top = `${coords.top + 20}px`;
+  slashMenu.style.left = `${coords.left}px`;
+  
+  updateSlashSelection();
+  slashMenu.classList.remove("hidden");
+}
+
+function hideSlashMenu() {
+  if (slashMenu) slashMenu.classList.add("hidden");
+  activeTextarea = null;
+  slashIndex = -1;
+}
+
+function updateSlashSelection() {
+  slashItems.forEach((item, idx) => {
+    if (idx === selectedItemIndex) {
+      item.classList.add("selected");
+    } else {
+      item.classList.remove("selected");
+    }
+  });
+}
+
+function filterSlashMenu(query) {
+  let firstVisibleIdx = -1;
+  let visibleCount = 0;
+  
+  slashItems.forEach((item, idx) => {
+    const tagText = item.dataset.label || item.dataset.tag.replace("[", "").replace("]", "");
+    if (tagText.includes(query)) {
+      item.style.display = "flex";
+      visibleCount++;
+      if (firstVisibleIdx === -1) {
+        firstVisibleIdx = idx;
+      }
+    } else {
+      item.style.display = "none";
+      if (selectedItemIndex === idx) {
+        selectedItemIndex = -1;
+      }
+    }
+  });
+  
+  if (visibleCount === 0) {
+    slashMenu.classList.add("hidden");
+  } else {
+    slashMenu.classList.remove("hidden");
+    if (selectedItemIndex === -1 || slashItems[selectedItemIndex].style.display === "none") {
+      selectedItemIndex = firstVisibleIdx;
+    }
+    updateSlashSelection();
+  }
+}
+
+function insertEmotionTag(tag) {
+  if (!activeTextarea || slashIndex === -1) return;
+
+  const item = slashItems.find(el => el.dataset.tag === tag);
+  const result = window.TagInsertion.applySlashTag({
+    text: activeTextarea.value,
+    slashIndex,
+    selectionStart: activeTextarea.selectionStart,
+    tag,
+    tagType: item?.dataset.type || "effect",
+  });
+
+  activeTextarea.value = result.text;
+  activeTextarea.selectionStart = result.selectionStart;
+  activeTextarea.selectionEnd = result.selectionEnd;
+  activeTextarea.focus();
+  
+  activeTextarea.dispatchEvent(new Event("input"));
+  hideSlashMenu();
+}
+
+// Attach event listeners to textareas for Slash Command
+const textareas = [
+  document.getElementById("storyText"),
+  document.getElementById("conversationText")
+];
+
+textareas.forEach(textarea => {
+  if (!textarea) return;
+  
+  textarea.addEventListener("keydown", (e) => {
+    if (slashMenu && !slashMenu.classList.contains("hidden")) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        let nextIdx = selectedItemIndex;
+        for (let i = 1; i <= slashItems.length; i++) {
+          const checkIdx = (selectedItemIndex + i) % slashItems.length;
+          if (slashItems[checkIdx].style.display !== "none") {
+            nextIdx = checkIdx;
+            break;
+          }
+        }
+        selectedItemIndex = nextIdx;
+        updateSlashSelection();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        let prevIdx = selectedItemIndex;
+        for (let i = 1; i <= slashItems.length; i++) {
+          const checkIdx = (selectedItemIndex - i + slashItems.length) % slashItems.length;
+          if (slashItems[checkIdx].style.display !== "none") {
+            prevIdx = checkIdx;
+            break;
+          }
+        }
+        selectedItemIndex = prevIdx;
+        updateSlashSelection();
+      } else if (e.key === "Tab") {
+        if (selectedItemIndex !== -1 && slashItems[selectedItemIndex].style.display !== "none") {
+          e.preventDefault();
+          const tag = slashItems[selectedItemIndex].dataset.tag;
+          insertEmotionTag(tag);
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        hideSlashMenu();
+      }
+    }
+  });
+  
+  textarea.addEventListener("input", (e) => {
+    const val = textarea.value;
+    const pos = textarea.selectionStart;
+    
+    if (slashIndex === -1) {
+      if (pos > 0 && val.charAt(pos - 1) === "/") {
+        const prevChar = pos > 1 ? val.charAt(pos - 2) : " ";
+        if (prevChar === " " || prevChar === "\n") {
+          showSlashMenu(textarea, pos - 1);
+        }
+      }
+    } else {
+      if (pos <= slashIndex || val.charAt(slashIndex) !== "/") {
+        hideSlashMenu();
+      } else {
+        const query = val.substring(slashIndex + 1, pos).toLowerCase();
+        filterSlashMenu(query);
+      }
+    }
+  });
+  
+  textarea.addEventListener("click", () => {
+    hideSlashMenu();
+  });
+});
+
+// Click behavior for Slash Menu Items
+slashItems.forEach((item) => {
+  item.addEventListener("click", () => {
+    const tag = item.dataset.tag;
+    insertEmotionTag(tag);
+  });
+});
+
+// Hide slash menu and popovers on document click
+document.addEventListener("click", (e) => {
+  if (slashMenu && !slashMenu.contains(e.target) && !textareas.some(ta => ta && ta.contains(e.target))) {
+    hideSlashMenu();
+  }
+  
+  // Close emotion popovers if clicked outside
+  document.querySelectorAll(".emotion-popover").forEach(popover => {
+    const wrapper = popover.closest(".emotion-dropdown-wrapper");
+    if (wrapper && !wrapper.contains(e.target)) {
+      popover.classList.add("hidden");
+    }
+  });
+});
+
+// Toggle Emotion Popovers
+document.querySelectorAll(".emotion-trigger-btn").forEach(btn => {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const popover = btn.nextElementSibling;
+    if (!popover) return;
+    
+    // Close other popovers
+    document.querySelectorAll(".emotion-popover").forEach(p => {
+      if (p !== popover) p.classList.add("hidden");
+    });
+    
+    popover.classList.toggle("hidden");
+  });
+});
+
+// Setup Emotion Chips behavior inside popovers
+document.querySelectorAll(".emotion-popover").forEach(popover => {
+  const targetId = popover.dataset.target;
+  const textarea = document.getElementById(targetId);
+  if (!textarea) return;
+  
+  popover.querySelectorAll(".emotion-chip-sm").forEach(chip => {
+    chip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const tag = chip.dataset.tag;
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      const text = textarea.value;
+      
+      textarea.value = text.substring(0, start) + tag + text.substring(end);
+      textarea.selectionStart = textarea.selectionEnd = start + tag.length;
+      textarea.focus();
+      
+      textarea.dispatchEvent(new Event("input"));
+      popover.classList.add("hidden");
+    });
+  });
+});
+
+// Initial setup
+document.body.classList.add("mode-story");
+updateSliderValues();
+resizeCanvas();
+draw();
+
+reloadBtn.addEventListener("click", () => loadVoices().then(loadHealth));
+generateStoryBtn.addEventListener("click", generateStory);
+generateConversationBtn.addEventListener("click", generateConversation);
+
+loadHealth()
+  .then(loadVoices)
+  .catch((error) => {
+    statusEl.textContent = `Không kết nối được server: ${error.message}`;
+  });
