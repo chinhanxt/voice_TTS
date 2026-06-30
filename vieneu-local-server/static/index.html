@@ -237,7 +237,7 @@
                   </div>
                 </div>
               </div>
-              <textarea id="storyText" rows="18">[cười] Xin chào, đây là trang riêng đang gọi VieNeu-TTS v3 Turbo. [thở dài] Mình sẽ xây giao diện này độc lập để không đụng vào UI gốc.</textarea>
+              <textarea id="storyText" rows="18">[cười] Xin chào! [hắng giọng] Tui là Nguyễn Chí Nhân. Đây là hệ thống tạo giọng nói nhân tạo VieNeu-TTS phiên bản v3 Turbo. [thở dài] Mọi người hãy cùng trải nghiệm thử các hiệu ứng cảm xúc mới nhất nhé!</textarea>
             </div>
             <div class="editor-actions">
               <button id="generateStory" class="primary-action" type="button">
@@ -415,12 +415,9 @@ Lan: [cười] Nếu ổn thì sau này bọc qua Tauri cũng nhẹ hơn.</texta
     </div>
 
     <!-- Slash Command Menu -->
-    <div id="slashMenu" class="slash-menu hidden">
-      <div class="slash-menu-label">Phong cách đoạn</div>
-      <div class="slash-menu-item selected" data-tag="[natural]" data-type="style" data-label="tự nhiên natural">
-        <span>Tự nhiên</span><kbd>Tab</kbd>
-      </div>
-      <div class="slash-menu-item" data-tag="[storytelling]" data-type="style" data-label="kể chuyện storytelling">
+      <div id="slashMenu" class="slash-menu hidden">
+        <div class="slash-menu-label">Phong cách đoạn</div>
+      <div class="slash-menu-item selected" data-tag="[storytelling]" data-type="style" data-label="kể chuyện storytelling">
         <span>Kể chuyện</span><kbd>Tab</kbd>
       </div>
       <div class="slash-menu-label">Hiệu ứng giọng</div>
