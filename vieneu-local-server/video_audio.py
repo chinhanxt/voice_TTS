@@ -10,6 +10,10 @@ def as_mono_float32(audio) -> np.ndarray:
     return array
 
 
+MIN_NATURAL_SPEED = 0.85
+MAX_NATURAL_SPEED = 1.15
+
+
 def fit_audio_to_samples(audio, target_samples: int) -> np.ndarray:
     source = as_mono_float32(audio)
     if target_samples <= 0:
@@ -24,6 +28,20 @@ def fit_audio_to_samples(audio, target_samples: int) -> np.ndarray:
     source_positions = np.linspace(0.0, 1.0, num=len(source), dtype=np.float32)
     target_positions = np.linspace(0.0, 1.0, num=target_samples, dtype=np.float32)
     return np.interp(target_positions, source_positions, source).astype(np.float32)
+
+
+def natural_target_samples(source_samples: int, slot_samples: int) -> int:
+    if source_samples <= 0 or slot_samples <= 0:
+        return max(0, slot_samples)
+
+    slowest_samples = int(round(source_samples / MIN_NATURAL_SPEED))
+    fastest_samples = max(1, int(round(source_samples / MAX_NATURAL_SPEED)))
+
+    if fastest_samples <= slot_samples <= slowest_samples:
+        return slot_samples
+    if slot_samples > slowest_samples:
+        return slowest_samples
+    return fastest_samples
 
 
 def build_timeline_audio(
@@ -43,11 +61,16 @@ def build_timeline_audio(
         end_sample = int(round(segment.end * sample_rate))
         if end_sample <= start_sample:
             continue
+        source = as_mono_float32(audio_by_segment.get(segment.id, np.zeros(0, dtype=np.float32)))
+        fitted_samples = natural_target_samples(len(source), end_sample - start_sample)
         fitted = fit_audio_to_samples(
-            audio_by_segment.get(segment.id, np.zeros(0, dtype=np.float32)),
-            end_sample - start_sample,
+            source,
+            fitted_samples,
         )
-        timeline[start_sample:end_sample] += fitted[: end_sample - start_sample]
+        write_end = start_sample + len(fitted)
+        if write_end > len(timeline):
+            timeline = np.pad(timeline, (0, write_end - len(timeline)))
+        timeline[start_sample:write_end] += fitted
 
     return timeline.astype(np.float32)
 
