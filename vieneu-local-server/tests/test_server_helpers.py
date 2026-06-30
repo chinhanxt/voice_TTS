@@ -24,6 +24,34 @@ class ServerHelperTests(unittest.TestCase):
             ],
         )
 
+    def test_available_custom_voices_includes_adam_when_reference_exists(self):
+        from unittest import mock
+        import server
+
+        with mock.patch.dict(server.os.environ, {"VIENEU_ADAM_REF_AUDIO": __file__}):
+            self.assertEqual(
+                server.available_custom_voices(),
+                [{"id": "custom:adam", "name": "Adam"}],
+            )
+
+    def test_resolve_voice_reference_uses_adam_reference_audio(self):
+        from unittest import mock
+        import server
+
+        with mock.patch.dict(server.os.environ, {"VIENEU_ADAM_REF_AUDIO": __file__}):
+            preset_voice, ref_audio = server.resolve_voice_reference("custom:adam")
+
+        self.assertIsNone(preset_voice)
+        self.assertEqual(ref_audio, __file__)
+
+    def test_resolve_voice_reference_keeps_regular_preset_voice(self):
+        from server import resolve_voice_reference
+
+        preset_voice, ref_audio = resolve_voice_reference("Ngọc Lan")
+
+        self.assertEqual(preset_voice, "Ngọc Lan")
+        self.assertIsNone(ref_audio)
+
     def test_make_output_filename_is_wav_and_safe(self):
         from server import make_output_filename
 

@@ -28,6 +28,28 @@ const videoDownloadLink = document.querySelector("#videoDownloadLink");
 const videoMinSpeedEl = document.querySelector("#videoMinSpeed");
 const videoMaxSpeedEl = document.querySelector("#videoMaxSpeed");
 const videoTimingWarningEl = document.querySelector("#videoTimingWarning");
+const openEffectsStudioBtn = document.querySelector("#openEffectsStudioBtn");
+const effectsStudioModal = document.querySelector("#effectsStudioModal");
+const closeEffectsStudioBtn = document.querySelector("#closeEffectsStudioBtn");
+const effectsPresetEl = document.querySelector("#effectsPreset");
+const effectsRackEl = document.querySelector("#effectsRack");
+const effectsTimelineEl = document.querySelector("#effectsTimeline");
+const timelinePlayBtn = document.querySelector("#timelinePlayBtn");
+const timelineClockEl = document.querySelector("#timelineClock");
+const resetEffectsBtn = document.querySelector("#resetEffectsBtn");
+const undoEffectsBtn = document.querySelector("#undoEffectsBtn");
+const applyEffectsBtn = document.querySelector("#applyEffectsBtn");
+
+// New Waveform & Custom Preset selectors
+const customPresetTrigger = document.querySelector("#customPresetTrigger");
+const customPresetLabel = document.querySelector("#customPresetLabel");
+const customPresetMenu = document.querySelector("#customPresetMenu");
+const studioWaveformCanvas = document.querySelector("#studioWaveformCanvas");
+const waveformScrollContainer = document.querySelector("#waveformScrollContainer");
+const waveformPlayhead = document.querySelector("#waveformPlayhead");
+const waveformHoverhead = document.querySelector("#waveformHoverhead");
+const waveformEmptyMessage = document.querySelector("#waveformEmptyMessage");
+const timelineRuler = document.querySelector("#timelineRuler");
 
 // Custom player elements
 const customPlayPauseBtn = document.querySelector("#customPlayPauseBtn");
@@ -48,12 +70,40 @@ let startedAt = 0;
 let currentVideoJobId = null;
 let currentVideoSegments = [];
 let videoTimingHasErrors = false;
+let currentAudioFilename = null;
+let baseAudioFilename = null;
+let baseAudioUrl = "";
+let previewAudioFilename = null;
+let previewAudioUrl = "";
+let previewTimerId = null;
+let previewRequestSerial = 0;
+let effectsUndoStack = [];
+let isRestoringEffects = false;
+let effectDefinitions = [];
+let effectPresets = {};
+let emotionTags = [
+  { tag: "[natural]", label: "Tự nhiên", supported: true, type: "style" },
+  { tag: "[storytelling]", label: "Kể chuyện", supported: true, type: "style" },
+  { tag: "[laugh]", label: "Cười", supported: false, type: "effect" },
+  { tag: "[chuckle]", label: "Cười khẽ", supported: false, type: "effect" },
+  { tag: "[gasp]", label: "Giật mình", supported: false, type: "effect" },
+  { tag: "[cough]", label: "Ho", supported: false, type: "effect" },
+  { tag: "[sigh]", label: "Thở dài", supported: false, type: "effect" },
+  { tag: "[groan]", label: "Groan", supported: false, type: "effect" },
+  { tag: "[sniff]", label: "Sniff", supported: false, type: "effect" },
+  { tag: "[shush]", label: "Shush", supported: false, type: "effect" },
+  { tag: "[clear throat]", label: "Hắng giọng", supported: false, type: "effect" },
+];
 
 // Audio context & visualization
 let audioCtx = null;
 let analyser = null;
 let sourceNode = null;
 let animationId = null;
+
+let currentAudioBuffer = null;
+let pixelsPerSecond = 80;
+const audioBufferCache = new Map();
 
 async function apiJson(path, options = {}) {
   const response = await fetch(path, options);
@@ -77,7 +127,44 @@ function commonSettings() {
     batch_size: Number(document.querySelector("#batchSize").value),
     max_chars_per_chunk: Number(document.querySelector("#maxChars").value),
     temperature: Number(document.querySelector("#temperature").value),
+    effects_preset: effectsPresetEl?.value || "",
+    effects_chain: currentEffectsChain(),
   };
+}
+
+function selectedVoiceOption() {
+  return voiceEl?.options?.[voiceEl.selectedIndex] || null;
+}
+
+function selectedVoiceEngine() {
+  return selectedVoiceOption()?.dataset?.engine || "";
+}
+
+function isChatterboxTurboSelected() {
+  return selectedVoiceEngine() === "chatterbox_turbo" || (voiceEl?.value || "").startsWith("voicebox:chatterbox_turbo:");
+}
+
+function setVoiceMode(mode) {
+  const target = document.querySelector(`input[name="voiceMode"][value="${mode}"]`);
+  if (target) {
+    target.checked = true;
+  }
+  updateVoiceModeUi();
+}
+
+function updateVoiceModeUi() {
+  const clone = selectedValue("voiceMode") === "clone";
+  presetBlock.classList.remove("hidden");
+  cloneBlock.classList.toggle("hidden", !clone);
+}
+
+function syncVoiceModeForSelectedVoice() {
+  if (isChatterboxTurboSelected()) {
+    setVoiceMode("clone");
+    messageEl.textContent = "Chatterbox Turbo cần audio mẫu. Hãy upload file mẫu trong phần Clone.";
+  } else {
+    updateVoiceModeUi();
+  }
 }
 
 function videoTimingSettings() {
@@ -141,21 +228,42 @@ function setBusy(isBusy, text) {
 
 function renderResult(result) {
   playerEl.src = `${result.audio_url}?t=${Date.now()}`;
+  currentAudioFilename = result.filename || null;
+  baseAudioFilename = currentAudioFilename;
+  baseAudioUrl = result.audio_url || "";
+  previewAudioFilename = null;
+  previewAudioUrl = "";
+  effectsUndoStack = [];
+  if (undoEffectsBtn) undoEffectsBtn.disabled = true;
   // Set the playback rate based on the speed slider
   playerEl.playbackRate = parseFloat(speedBar.value);
   
-  elapsedEl.textContent = `${result.elapsed_seconds}s`;
+  elapsedEl.textContent = typeof result.elapsed_seconds === "number" ? `${result.elapsed_seconds}s` : "--";
   durationEl.textContent = `${result.duration_seconds}s`;
-  speedEl.textContent = `${result.realtime_factor}x`;
+  speedEl.textContent = typeof result.realtime_factor === "number" ? `${result.realtime_factor}x` : "--";
   chunksEl.textContent = `${result.chunks_count}`;
-  messageEl.textContent = "Hoàn tất.";
+  const warnings = Array.isArray(result.warnings) && result.warnings.length
+    ? ` ${result.warnings.join(" ")}`
+    : "";
+  messageEl.textContent = `Hoàn tất.${warnings}`;
   
   // Enable the download button
   customDownloadBtn.disabled = false;
+  if (applyEffectsBtn) applyEffectsBtn.disabled = !currentAudioFilename;
+
+  // Load and draw waveform
+  loadWaveformForUrl(playerEl.src);
 }
 
 function resetResult() {
   playerEl.removeAttribute("src");
+  currentAudioFilename = null;
+  baseAudioFilename = null;
+  baseAudioUrl = "";
+  previewAudioFilename = null;
+  previewAudioUrl = "";
+  effectsUndoStack = [];
+  if (undoEffectsBtn) undoEffectsBtn.disabled = true;
   if (videoResultEl) videoResultEl.removeAttribute("src");
   if (videoResultWrapper) videoResultWrapper.classList.add("hidden");
   durationEl.textContent = "--";
@@ -172,12 +280,529 @@ function resetResult() {
   
   // Disable the download button
   customDownloadBtn.disabled = true;
+  if (applyEffectsBtn) applyEffectsBtn.disabled = true;
 }
 
 async function loadHealth() {
   const health = await apiJson("/health");
   const engine = health.engine_device ? `${health.engine} / ${health.engine_device}` : health.engine;
   statusEl.textContent = `${health.model} · ${engine || "chưa load"} · thiết bị ${health.active_device}`;
+}
+
+function insertTagInto(textarea, tag, tagType = "effect") {
+  if (!textarea) return;
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  const before = textarea.value.slice(0, start);
+  const after = textarea.value.slice(end);
+  const prefix = start > 0 && !/\s$/.test(before) ? " " : "";
+  const suffix = after && !/^\s/.test(after) ? " " : "";
+  const insertion = `${prefix}${tag}${suffix}`;
+  textarea.value = before + insertion + after;
+  textarea.selectionStart = textarea.selectionEnd = start + insertion.length;
+  textarea.focus();
+  textarea.dispatchEvent(new Event("input"));
+}
+
+function renderEmotionPopovers() {
+  document.querySelectorAll(".emotion-popover").forEach((popover) => {
+    const textarea = document.getElementById(popover.dataset.target);
+    if (!textarea) return;
+    popover.innerHTML = "";
+    emotionTags.forEach((item) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `emotion-chip-sm ${item.supported ? "" : "future"}`;
+      button.dataset.tag = item.tag;
+      button.textContent = item.tag;
+      button.title = item.supported ? item.label : `${item.label} · chờ engine hỗ trợ`;
+      button.addEventListener("click", (e) => {
+        e.stopPropagation();
+        insertTagInto(textarea, item.tag, item.type);
+        popover.classList.add("hidden");
+      });
+      popover.appendChild(button);
+    });
+  });
+}
+
+async function loadEmotionTags() {
+  const data = await apiJson("/emotion-tags");
+  emotionTags = data.tags || [];
+  renderEmotionPopovers();
+}
+
+function effectDefaultParams(type) {
+  const def = effectDefinitions.find((item) => item.type === type);
+  const params = {};
+  Object.entries(def?.params || {}).forEach(([name, spec]) => {
+    params[name] = spec.default;
+  });
+  return params;
+}
+
+function cloneEffectsChain(chain) {
+  return JSON.parse(JSON.stringify(chain || []));
+}
+
+function effectsChainKey(chain) {
+  return JSON.stringify(cloneEffectsChain(chain));
+}
+
+function pushEffectsUndoState() {
+  if (isRestoringEffects) return;
+  const current = cloneEffectsChain(currentEffectsChain());
+  const last = effectsUndoStack[effectsUndoStack.length - 1];
+  if (!last || effectsChainKey(last) !== effectsChainKey(current)) {
+    effectsUndoStack.push(current);
+    if (effectsUndoStack.length > 50) effectsUndoStack.shift();
+  }
+  if (undoEffectsBtn) undoEffectsBtn.disabled = effectsUndoStack.length === 0;
+}
+
+function markEffectsDirty() {
+  if (isRestoringEffects) return;
+  if (effectsPresetEl) effectsPresetEl.value = "";
+  if (customPresetLabel) customPresetLabel.textContent = "Custom";
+  scheduleEffectsPreview();
+}
+
+function setPlayerPreviewSource(url, filename, resumeAt = 0, shouldPlay = false) {
+  previewAudioUrl = url;
+  previewAudioFilename = filename || null;
+  playerEl.src = `${url}?t=${Date.now()}`;
+  playerEl.playbackRate = parseFloat(speedBar.value);
+  playerEl.addEventListener("loadedmetadata", () => {
+    if (resumeAt > 0 && Number.isFinite(playerEl.duration)) {
+      playerEl.currentTime = Math.min(resumeAt, Math.max(0, playerEl.duration - 0.05));
+    }
+    if (shouldPlay) {
+      playerEl.play().catch(() => {});
+    }
+  }, { once: true });
+  loadWaveformForUrl(playerEl.src);
+}
+
+function restoreBaseAudio({ play = false } = {}) {
+  if (!baseAudioUrl) return;
+  const resumeAt = playerEl.currentTime || 0;
+  previewAudioFilename = null;
+  previewAudioUrl = "";
+  playerEl.src = `${baseAudioUrl}${baseAudioUrl.includes("?") ? "&" : "?"}t=${Date.now()}`;
+  playerEl.playbackRate = parseFloat(speedBar.value);
+  playerEl.addEventListener("loadedmetadata", () => {
+    if (resumeAt > 0 && Number.isFinite(playerEl.duration)) {
+      playerEl.currentTime = Math.min(resumeAt, Math.max(0, playerEl.duration - 0.05));
+    }
+    if (play) {
+      playerEl.play().catch(() => {});
+    }
+  }, { once: true });
+  loadWaveformForUrl(playerEl.src);
+}
+
+async function renderEffectsPreview({ play = false } = {}) {
+  if (!baseAudioFilename || !baseAudioUrl) return;
+  const chain = currentEffectsChain();
+  if (!chain.length) {
+    restoreBaseAudio({ play });
+    messageEl.textContent = "Preview hậu kỳ: bản gốc.";
+    return;
+  }
+  const serial = ++previewRequestSerial;
+  const resumeAt = playerEl.currentTime || 0;
+  const wasPlaying = !playerEl.paused;
+  messageEl.textContent = "Đang render preview hậu kỳ...";
+  try {
+    const result = await apiJson("/effects/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: baseAudioFilename,
+        effects_chain: chain,
+      }),
+    });
+    if (serial !== previewRequestSerial) return;
+    setPlayerPreviewSource(result.audio_url, result.filename, resumeAt, play || wasPlaying);
+    messageEl.textContent = "Preview hậu kỳ đã sẵn sàng.";
+  } catch (error) {
+    if (serial === previewRequestSerial) {
+      messageEl.textContent = `Lỗi preview hậu kỳ: ${error.message}`;
+    }
+  }
+}
+
+function scheduleEffectsPreview() {
+  if (!baseAudioFilename) return;
+  clearTimeout(previewTimerId);
+  previewTimerId = setTimeout(() => {
+    renderEffectsPreview();
+  }, 280);
+}
+
+async function ensureFreshEffectsPreviewBeforePlay() {
+  clearTimeout(previewTimerId);
+  await renderEffectsPreview({ play: true });
+}
+
+function setEffectsChain(chain = [], options = {}) {
+  const byType = new Map(chain.map((item) => [item.type, item]));
+  document.querySelectorAll(".effect-module").forEach((module) => {
+    const type = module.dataset.effectType;
+    const selected = byType.get(type);
+    const enabled = module.querySelector(".effect-enabled");
+    enabled.checked = Boolean(selected?.enabled);
+    module.classList.toggle("active", enabled.checked);
+    module.querySelectorAll("[data-param]").forEach((input) => {
+      const paramName = input.dataset.param;
+      const value = selected?.params?.[paramName] ?? effectDefaultParams(type)[paramName];
+      input.value = value;
+      const valueEl = module.querySelector(`[data-param-value="${paramName}"]`);
+      if (valueEl) valueEl.textContent = value;
+    });
+  });
+  if (options.preview !== false) {
+    scheduleEffectsPreview();
+  }
+}
+
+function currentEffectsChain() {
+  if (!effectsRackEl) return [];
+  return [...effectsRackEl.querySelectorAll(".effect-module")]
+    .map((module) => {
+      const type = module.dataset.effectType;
+      const enabled = module.querySelector(".effect-enabled").checked;
+      const params = {};
+      module.querySelectorAll("[data-param]").forEach((input) => {
+        params[input.dataset.param] = Number(input.value);
+      });
+      return { type, enabled, params };
+    })
+    .filter((item) => item.enabled);
+}
+
+// Waveform Processing & Visualization
+async function getAudioBuffer(url) {
+  if (audioBufferCache.has(url)) {
+    return audioBufferCache.get(url);
+  }
+  try {
+    const response = await fetch(url);
+    const arrayBuffer = await response.arrayBuffer();
+    const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const audioBuffer = await tempCtx.decodeAudioData(arrayBuffer);
+    await tempCtx.close();
+    audioBufferCache.set(url, audioBuffer);
+    return audioBuffer;
+  } catch (err) {
+    console.error("Error decoding audio buffer:", err);
+    return null;
+  }
+}
+
+async function loadWaveformForUrl(url) {
+  if (waveformEmptyMessage) {
+    waveformEmptyMessage.classList.remove("hidden");
+    waveformEmptyMessage.querySelector("span").textContent = "Đang phân tích âm thanh...";
+  }
+  currentAudioBuffer = await getAudioBuffer(url);
+  if (currentAudioBuffer) {
+    updateWaveformView();
+  } else {
+    if (waveformEmptyMessage) {
+      waveformEmptyMessage.classList.remove("hidden");
+      waveformEmptyMessage.querySelector("span").textContent = "Không load được file âm thanh.";
+    }
+  }
+}
+
+function drawRoundedRect(ctx, x, y, width, height, radius) {
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + width - radius, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+  ctx.lineTo(x + width, y + height - radius);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+  ctx.lineTo(x + radius, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawStudioWaveform(ctx, width, height) {
+  if (!currentAudioBuffer) return;
+  const channelData = currentAudioBuffer.getChannelData(0);
+  const totalSamples = channelData.length;
+  
+  ctx.fillStyle = "#0b0a0f";
+  ctx.fillRect(0, 0, width, height);
+  
+  // Subtle vertical grid lines every second
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
+  ctx.lineWidth = 1;
+  const duration = currentAudioBuffer.duration;
+  for (let s = 0; s < duration; s++) {
+    const gridX = s * pixelsPerSecond;
+    ctx.beginPath();
+    ctx.moveTo(gridX, 0);
+    ctx.lineTo(gridX, height);
+    ctx.stroke();
+  }
+  
+  const centerY = height / 2;
+  const barWidth = 2;
+  const barGap = 1;
+  const step = Math.max(1, Math.floor((totalSamples / width) * (barWidth + barGap)));
+  
+  // Beautiful gradients
+  const activeGradient = ctx.createLinearGradient(0, 0, 0, height);
+  activeGradient.addColorStop(0, "#db2777");
+  activeGradient.addColorStop(0.5, "#a855f7");
+  activeGradient.addColorStop(1, "#6366f1");
+  
+  const inactiveGradient = ctx.createLinearGradient(0, 0, 0, height);
+  inactiveGradient.addColorStop(0, "rgba(219, 39, 119, 0.2)");
+  inactiveGradient.addColorStop(0.5, "rgba(168, 85, 247, 0.2)");
+  inactiveGradient.addColorStop(1, "rgba(99, 102, 241, 0.2)");
+  
+  const currentTime = playerEl.currentTime || 0;
+  
+  for (let x = 0; x < width; x += (barWidth + barGap)) {
+    const sampleIndex = Math.floor((x / width) * totalSamples);
+    let maxVal = 0;
+    for (let i = 0; i < step && (sampleIndex + i) < totalSamples; i++) {
+      const val = Math.abs(channelData[sampleIndex + i]);
+      if (val > maxVal) maxVal = val;
+    }
+    
+    const peakHeight = Math.max(3, maxVal * (height - 30));
+    const timeAtX = (x / width) * duration;
+    ctx.fillStyle = (timeAtX <= currentTime) ? activeGradient : inactiveGradient;
+    
+    const barX = x;
+    const barY = centerY - peakHeight / 2;
+    drawRoundedRect(ctx, barX, barY, barWidth, peakHeight, 1);
+  }
+}
+
+function renderRuler(duration) {
+  if (!timelineRuler) return;
+  timelineRuler.innerHTML = "";
+  
+  let labelInterval = 5;
+  let tickInterval = 1;
+  
+  if (pixelsPerSecond >= 150) {
+    labelInterval = 1;
+    tickInterval = 0.2;
+  } else if (pixelsPerSecond >= 80) {
+    labelInterval = 2;
+    tickInterval = 0.5;
+  } else if (pixelsPerSecond < 40) {
+    labelInterval = 10;
+    tickInterval = 2;
+  }
+  
+  for (let t = 0; t <= duration; t += tickInterval) {
+    const isMajor = (Math.round(t * 10) % Math.round(labelInterval * 10) === 0);
+    const x = t * pixelsPerSecond;
+    
+    const tick = document.createElement("div");
+    tick.className = `ruler-tick ${isMajor ? 'major' : ''}`;
+    tick.style.left = `${x}px`;
+    timelineRuler.appendChild(tick);
+    
+    if (isMajor) {
+      const label = document.createElement("div");
+      label.className = "ruler-label";
+      label.style.left = `${x}px`;
+      label.textContent = formatTimeMillisecond(t);
+      timelineRuler.appendChild(label);
+    }
+  }
+}
+
+function formatTimeMillisecond(secs) {
+  const m = Math.floor(secs / 60);
+  const s = Math.floor(secs % 60);
+  const ms = Math.floor((secs % 1) * 10);
+  return `${m}:${s < 10 ? '0' : ''}${s}.${ms}`;
+}
+
+function updateWaveformView() {
+  if (!currentAudioBuffer) {
+    if (waveformEmptyMessage) waveformEmptyMessage.classList.remove("hidden");
+    if (waveformScrollContainer) waveformScrollContainer.classList.add("hidden");
+    return;
+  }
+  if (waveformEmptyMessage) waveformEmptyMessage.classList.add("hidden");
+  if (waveformScrollContainer) waveformScrollContainer.classList.remove("hidden");
+
+  const duration = currentAudioBuffer.duration;
+  const canvasWidth = duration * pixelsPerSecond;
+  const dpr = window.devicePixelRatio || 1;
+  const rectHeight = 230;
+  
+  studioWaveformCanvas.style.width = `${canvasWidth}px`;
+  studioWaveformCanvas.width = canvasWidth * dpr;
+  studioWaveformCanvas.height = rectHeight * dpr;
+  
+  const ctx = studioWaveformCanvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  
+  drawStudioWaveform(ctx, canvasWidth, rectHeight);
+  renderRuler(duration);
+  updatePlayheadPosition();
+}
+
+function updatePlayheadPosition() {
+  if (!currentAudioBuffer || !playerEl || !waveformPlayhead) return;
+  const duration = currentAudioBuffer.duration;
+  const currentTime = playerEl.currentTime || 0;
+  const leftPx = currentTime * pixelsPerSecond;
+  waveformPlayhead.style.left = `${leftPx}px`;
+  
+  if (timelineClockEl) {
+    timelineClockEl.textContent = `${formatTime(currentTime)} / ${formatTime(duration)}`;
+  }
+}
+
+function renderEffectsTimeline() {
+  // timeline lanes are removed, no-op or custom timeline markers update
+}
+
+// Custom Preset select dropdown
+function renderCustomPresetsMenu() {
+  if (!customPresetMenu) return;
+  customPresetMenu.innerHTML = "";
+  
+  const cleanItem = document.createElement("div");
+  cleanItem.className = "custom-preset-item selected";
+  cleanItem.dataset.value = "";
+  cleanItem.innerHTML = `
+    <span class="preset-name">Clean</span>
+    <span class="preset-desc">Giọng mộc, không sử dụng hiệu ứng</span>
+  `;
+  customPresetMenu.appendChild(cleanItem);
+  
+  const presetDescriptions = {
+    radio: "Giọng phát thanh radio cổ điển, cắt dải tần cực trầm/bổng",
+    deep_voice: "Tông giọng trầm ấm, tăng độ ấm áp và uy lực",
+    echo_chamber: "Vang phòng lớn như nhà thờ hoặc hang động rộng",
+    robotic: "Giọng nói robot cơ khí kỹ thuật số dày đặc"
+  };
+  
+  Object.entries(effectPresets).forEach(([id, preset]) => {
+    if (id === "clean") return;
+    const item = document.createElement("div");
+    item.className = "custom-preset-item";
+    item.dataset.value = id;
+    const desc = presetDescriptions[id] || "Tinh chỉnh hiệu ứng âm thanh";
+    item.innerHTML = `
+      <span class="preset-name">${preset.name || id}</span>
+      <span class="preset-desc">${desc}</span>
+    `;
+    customPresetMenu.appendChild(item);
+  });
+  
+  customPresetMenu.querySelectorAll(".custom-preset-item").forEach((item) => {
+    item.addEventListener("click", () => {
+      pushEffectsUndoState();
+      customPresetMenu.querySelectorAll(".custom-preset-item").forEach((i) => i.classList.remove("selected"));
+      item.classList.add("selected");
+      
+      const val = item.dataset.value;
+      effectsPresetEl.value = val;
+      customPresetLabel.textContent = item.querySelector(".preset-name").textContent;
+      
+      const preset = effectPresets[val];
+      setEffectsChain(preset?.effects_chain || []);
+      
+      customPresetMenu.classList.add("hidden");
+    });
+  });
+}
+
+function renderEffectsRack() {
+  if (!effectsRackEl) return;
+  effectsRackEl.innerHTML = "";
+  
+  // Sort effectDefinitions: simple parameters (Gain, Pitch Shift, Highpass, Lowpass) first,
+  // complex parameters (Delay, Compressor, Reverb, Chorus) later to keep the grid symmetrical
+  const sortedDefinitions = [...effectDefinitions].sort((a, b) => {
+    const aCount = Object.keys(a.params || {}).length;
+    const bCount = Object.keys(b.params || {}).length;
+    return aCount - bCount;
+  });
+  
+  sortedDefinitions.forEach((effect) => {
+    const module = document.createElement("div");
+    module.className = "effect-module";
+    module.dataset.effectType = effect.type;
+    
+    const controls = Object.entries(effect.params || {}).map(([name, spec]) => `
+      <div class="effect-slider">
+        <div class="effect-slider-header">
+          <span>${name.replaceAll("_", " ")}</span>
+          <b data-param-value="${name}">${spec.default}</b>
+        </div>
+        <input data-param="${name}" type="range" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${spec.default}" />
+      </div>
+    `).join("");
+    
+    module.innerHTML = `
+      <div class="effect-module-head">
+        <label class="toggle-row">
+          <input class="effect-enabled" type="checkbox" />
+          <span>${effect.label}</span>
+        </label>
+        <small>${effect.description}</small>
+      </div>
+      <div class="effect-controls">${controls}</div>
+    `;
+    
+    module.querySelector(".effect-enabled").addEventListener("pointerdown", pushEffectsUndoState);
+    module.querySelector(".effect-enabled").addEventListener("change", (event) => {
+      module.classList.toggle("active", event.target.checked);
+      markEffectsDirty();
+    });
+    
+    module.querySelectorAll("[data-param]").forEach((input) => {
+      input.addEventListener("pointerdown", pushEffectsUndoState);
+      input.addEventListener("focus", pushEffectsUndoState);
+      input.addEventListener("input", () => {
+        const valueEl = module.querySelector(`[data-param-value="${input.dataset.param}"]`);
+        if (valueEl) valueEl.textContent = input.value;
+        markEffectsDirty();
+      });
+    });
+    
+    effectsRackEl.appendChild(module);
+  });
+}
+
+async function loadEffects() {
+  const [effectsData, presetsData] = await Promise.all([
+    apiJson("/effects"),
+    apiJson("/effects/presets"),
+  ]);
+  effectDefinitions = effectsData.effects || [];
+  effectPresets = presetsData.presets || {};
+  if (effectsPresetEl) {
+    effectsPresetEl.innerHTML = `<option value="">Clean</option>`;
+    Object.entries(effectPresets).forEach(([id, preset]) => {
+      if (id === "clean") return;
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = preset.name || id;
+      effectsPresetEl.appendChild(option);
+    });
+  }
+  renderEffectsRack();
+  renderEffectsTimeline();
+  renderCustomPresetsMenu();
 }
 
 function getAvatarGradient(name) {
@@ -227,20 +852,31 @@ function renderVoiceModalItems(filterText) {
   
   grid.innerHTML = "";
   const query = (filterText || "").trim().toLowerCase();
+  let currentGroup = "";
   
   Array.from(currentActiveSelect.options).forEach((opt) => {
     const text = opt.textContent || "";
     const val = opt.value;
+    const group = opt.dataset.group || "VieNeu";
+    const runtimeReady = opt.dataset.runtimeReady !== "false";
     
     // Filter matches name or description
-    if (query && !text.toLowerCase().includes(query)) {
+    if (query && !`${text} ${group}`.toLowerCase().includes(query)) {
       return;
+    }
+
+    if (group !== currentGroup) {
+      currentGroup = group;
+      const label = document.createElement("div");
+      label.className = "voice-group-label";
+      label.textContent = group;
+      grid.appendChild(label);
     }
     
     const isSelected = (val === currentActiveSelect.value);
     
     const item = document.createElement("div");
-    item.className = `voice-modal-item ${isSelected ? "selected" : ""}`;
+    item.className = `voice-modal-item ${isSelected ? "selected" : ""} ${runtimeReady ? "" : "runtime-pending"}`;
     
     // Parse name and description
     let nameText = text;
@@ -267,7 +903,7 @@ function renderVoiceModalItems(filterText) {
     
     const descSpan = document.createElement("span");
     descSpan.className = "voice-desc";
-    descSpan.textContent = descText;
+    descSpan.textContent = runtimeReady ? descText : `${descText || group} · runtime chưa nối`;
     
     info.appendChild(nameSpan);
     info.appendChild(descSpan);
@@ -344,6 +980,14 @@ function setupCustomSelect(selectEl) {
   if (selectedOpt) {
     updateTrigger(selectedOpt.value, selectedOpt.textContent);
   }
+
+  selectEl.addEventListener("change", () => {
+    const opt = selectEl.options[selectEl.selectedIndex] || selectEl.options[0];
+    if (opt) updateTrigger(opt.value, opt.textContent);
+    if (selectEl === voiceEl) {
+      syncVoiceModeForSelectedVoice();
+    }
+  });
   
   trigger.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -390,6 +1034,9 @@ function fillSelect(select, selected) {
     const option = document.createElement("option");
     option.value = voice.id;
     option.textContent = voice.name;
+    option.dataset.group = voice.group || "VieNeu";
+    option.dataset.runtimeReady = voice.runtime_ready === false ? "false" : "true";
+    option.dataset.engine = voice.engine || "vieneu";
     select.appendChild(option);
   }
   if (selected) select.value = selected;
@@ -420,6 +1067,7 @@ async function loadVoices() {
   const data = await apiJson("/voices");
   voices = data.voices;
   fillSelect(voiceEl, voices[0]?.id);
+  syncVoiceModeForSelectedVoice();
   renderSpeakerRows();
 }
 
@@ -428,6 +1076,9 @@ async function generateStory() {
   setBusy(true, "Đang xử lý tạo giọng đọc truyện...");
   try {
     const form = new FormData();
+    if (isChatterboxTurboSelected()) {
+      setVoiceMode("clone");
+    }
     const mode = selectedValue("voiceMode");
     const settings = commonSettings();
     form.set("mode", mode);
@@ -437,6 +1088,8 @@ async function generateStory() {
     form.set("batch_size", settings.batch_size);
     form.set("max_chars_per_chunk", settings.max_chars_per_chunk);
     form.set("temperature", settings.temperature);
+    form.set("effects_preset", settings.effects_preset);
+    form.set("effects_chain_json", JSON.stringify(settings.effects_chain));
     if (mode === "clone") {
       const file = document.querySelector("#refAudio").files[0];
       if (!file) throw new Error("Vui lòng chọn tệp âm thanh mẫu trước khi nhân bản giọng nói.");
@@ -690,9 +1343,7 @@ document.querySelectorAll(".tab").forEach((button) => {
 
 document.querySelectorAll('input[name="voiceMode"]').forEach((input) => {
   input.addEventListener("change", () => {
-    const clone = selectedValue("voiceMode") === "clone";
-    presetBlock.classList.toggle("hidden", clone);
-    cloneBlock.classList.toggle("hidden", !clone);
+    updateVoiceModeUi();
   });
 });
 
@@ -715,10 +1366,10 @@ temperatureInput.addEventListener("input", updateSliderValues);
 maxCharsInput.addEventListener("input", updateSliderValues);
 
 // Custom Player Event Listeners
-customPlayPauseBtn.addEventListener("click", () => {
+customPlayPauseBtn.addEventListener("click", async () => {
   if (!playerEl.src) return;
   if (playerEl.paused) {
-    playerEl.play();
+    await ensureFreshEffectsPreviewBeforePlay();
   } else {
     playerEl.pause();
   }
@@ -751,10 +1402,39 @@ playerEl.addEventListener("timeupdate", () => {
   seekBar.value = pct;
   seekBar.style.background = `linear-gradient(to right, var(--primary) ${pct}%, #e9e6fa ${pct}%)`;
   currentTimeEl.textContent = formatTime(playerEl.currentTime);
+  if (timelineClockEl) {
+    timelineClockEl.textContent = `${formatTime(playerEl.currentTime)} / ${formatTime(playerEl.duration)}`;
+  }
+  // Waveform playhead update
+  if (currentAudioBuffer && studioWaveformCanvas) {
+    const leftPx = playerEl.currentTime * pixelsPerSecond;
+    if (waveformPlayhead) {
+      waveformPlayhead.style.left = `${leftPx}px`;
+    }
+    // Follow playhead scroll
+    if (!playerEl.paused && waveformScrollContainer) {
+      const containerWidth = waveformScrollContainer.clientWidth;
+      const scrollLeft = waveformScrollContainer.scrollLeft;
+      if (leftPx > scrollLeft + containerWidth - 100 || leftPx < scrollLeft) {
+        waveformScrollContainer.scrollLeft = leftPx - 100;
+      }
+    }
+    // Redraw waveform to update progress color
+    const dpr = window.devicePixelRatio || 1;
+    const ctx = studioWaveformCanvas.getContext("2d");
+    const rectWidth = currentAudioBuffer.duration * pixelsPerSecond;
+    drawStudioWaveform(ctx, rectWidth, 230);
+  }
 });
 
 playerEl.addEventListener("durationchange", () => {
   totalDurationEl.textContent = formatTime(playerEl.duration);
+  if (timelineClockEl) {
+    timelineClockEl.textContent = `0:00 / ${formatTime(playerEl.duration)}`;
+  }
+  if (currentAudioBuffer) {
+    updateWaveformView();
+  }
 });
 
 seekBar.addEventListener("input", () => {
@@ -763,6 +1443,9 @@ seekBar.addEventListener("input", () => {
   playerEl.currentTime = targetTime;
   seekBar.style.background = `linear-gradient(to right, var(--primary) ${seekBar.value}%, #e9e6fa ${seekBar.value}%)`;
   currentTimeEl.textContent = formatTime(targetTime);
+  if (currentAudioBuffer) {
+    updatePlayheadPosition();
+  }
 });
 
 // Speed Slider Listener
@@ -1145,39 +1828,170 @@ document.querySelectorAll(".emotion-trigger-btn").forEach(btn => {
   });
 });
 
-// Setup Emotion Chips behavior inside popovers
-document.querySelectorAll(".emotion-popover").forEach(popover => {
-  const targetId = popover.dataset.target;
-  const textarea = document.getElementById(targetId);
-  if (!textarea) return;
-  
-  popover.querySelectorAll(".emotion-chip-sm").forEach(chip => {
-    chip.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const tag = chip.dataset.tag;
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const text = textarea.value;
-      
-      textarea.value = text.substring(0, start) + tag + text.substring(end);
-      textarea.selectionStart = textarea.selectionEnd = start + tag.length;
-      textarea.focus();
-      
-      textarea.dispatchEvent(new Event("input"));
-      popover.classList.add("hidden");
-    });
-  });
-});
-
 // Initial setup
 document.body.classList.add("mode-story");
 updateSliderValues();
+renderEmotionPopovers();
 resizeCanvas();
 draw();
 
 reloadBtn.addEventListener("click", () => loadVoices().then(loadHealth));
 generateStoryBtn.addEventListener("click", generateStory);
 generateConversationBtn.addEventListener("click", generateConversation);
+if (effectsPresetEl) {
+  effectsPresetEl.addEventListener("change", () => {
+    pushEffectsUndoState();
+    const preset = effectPresets[effectsPresetEl.value];
+    setEffectsChain(preset?.effects_chain || []);
+  });
+}
+if (customPresetTrigger) {
+  customPresetTrigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    customPresetMenu.classList.toggle("hidden");
+  });
+}
+document.addEventListener("click", () => {
+  if (customPresetMenu) {
+    customPresetMenu.classList.add("hidden");
+  }
+});
+
+if (resetEffectsBtn) {
+  resetEffectsBtn.addEventListener("click", () => {
+    pushEffectsUndoState();
+    effectsPresetEl.value = "";
+    if (customPresetLabel) customPresetLabel.textContent = "Clean";
+    if (customPresetMenu) {
+      customPresetMenu.querySelectorAll(".custom-preset-item").forEach((i) => i.classList.remove("selected"));
+      const cleanItem = customPresetMenu.querySelector('[data-value=""]');
+      if (cleanItem) cleanItem.classList.add("selected");
+    }
+    setEffectsChain([]);
+    restoreBaseAudio();
+  });
+}
+if (undoEffectsBtn) {
+  undoEffectsBtn.disabled = true;
+  undoEffectsBtn.addEventListener("click", () => {
+    const previous = effectsUndoStack.pop();
+    undoEffectsBtn.disabled = effectsUndoStack.length === 0;
+    if (!previous) return;
+    isRestoringEffects = true;
+    effectsPresetEl.value = "";
+    if (customPresetLabel) customPresetLabel.textContent = previous.length ? "Custom" : "Clean";
+    setEffectsChain(previous, { preview: false });
+    isRestoringEffects = false;
+    scheduleEffectsPreview();
+  });
+}
+if (applyEffectsBtn) {
+  applyEffectsBtn.addEventListener("click", async () => {
+    if (!baseAudioFilename) return;
+    try {
+      messageEl.textContent = "Đang apply hậu kỳ vào audio hiện tại...";
+      const result = await apiJson("/effects/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: baseAudioFilename,
+          effects_chain: currentEffectsChain(),
+        }),
+      });
+      renderResult({
+        ...result,
+        elapsed_seconds: "--",
+        realtime_factor: "--",
+        chunks_count: chunksEl.textContent === "--" ? 0 : chunksEl.textContent,
+      });
+      setEffectsChain([], { preview: false });
+      if (effectsPresetEl) effectsPresetEl.value = "";
+      if (customPresetLabel) customPresetLabel.textContent = "Clean";
+      messageEl.textContent = "Đã apply hậu kỳ.";
+    } catch (error) {
+      messageEl.textContent = `Lỗi hậu kỳ: ${error.message}`;
+    }
+  });
+}
+if (openEffectsStudioBtn && effectsStudioModal) {
+  openEffectsStudioBtn.addEventListener("click", () => {
+    effectsStudioModal.classList.remove("hidden");
+    if (playerEl.src) {
+      loadWaveformForUrl(playerEl.src);
+    } else {
+      updateWaveformView();
+    }
+  });
+}
+if (closeEffectsStudioBtn && effectsStudioModal) {
+  closeEffectsStudioBtn.addEventListener("click", () => {
+    effectsStudioModal.classList.add("hidden");
+  });
+}
+if (effectsStudioModal) {
+  effectsStudioModal.addEventListener("click", (event) => {
+    if (event.target === effectsStudioModal) {
+      effectsStudioModal.classList.add("hidden");
+    }
+  });
+}
+if (timelinePlayBtn) {
+  timelinePlayBtn.addEventListener("click", async () => {
+    if (!playerEl.src) return;
+    if (playerEl.paused) {
+      await ensureFreshEffectsPreviewBeforePlay();
+    } else {
+      playerEl.pause();
+    }
+  });
+}
+
+// Waveform seeking and interactions
+if (studioWaveformCanvas) {
+  studioWaveformCanvas.addEventListener("click", (event) => {
+    if (!currentAudioBuffer || !playerEl) return;
+    const rect = studioWaveformCanvas.getBoundingClientRect();
+    const clickX = event.clientX - rect.left;
+    const duration = currentAudioBuffer.duration;
+    const targetTime = (clickX / rect.width) * duration;
+    playerEl.currentTime = targetTime;
+    updatePlayheadPosition();
+  });
+
+  studioWaveformCanvas.addEventListener("mousemove", (event) => {
+    if (!currentAudioBuffer || !waveformHoverhead) return;
+    const rect = studioWaveformCanvas.getBoundingClientRect();
+    const hoverX = event.clientX - rect.left;
+    const duration = currentAudioBuffer.duration;
+    const hoverTime = (hoverX / rect.width) * duration;
+    
+    waveformHoverhead.classList.remove("hidden");
+    waveformHoverhead.style.left = `${hoverX}px`;
+    const timeTooltip = waveformHoverhead.querySelector(".hoverhead-time");
+    if (timeTooltip) {
+      timeTooltip.textContent = formatTimeMillisecond(hoverTime);
+    }
+  });
+
+  studioWaveformCanvas.addEventListener("mouseleave", () => {
+    if (waveformHoverhead) {
+      waveformHoverhead.classList.add("hidden");
+    }
+  });
+}
+
+// Zoom control bindings
+document.querySelectorAll(".timeline-zoom button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const direction = btn.dataset.zoom;
+    if (direction === "in") {
+      pixelsPerSecond = Math.min(320, pixelsPerSecond * 1.4);
+    } else {
+      pixelsPerSecond = Math.max(30, pixelsPerSecond / 1.4);
+    }
+    updateWaveformView();
+  });
+});
 if (videoFileEl) {
   videoFileEl.addEventListener("change", () => {
     const file = videoFileEl.files[0];
@@ -1193,8 +2007,15 @@ if (videoFileEl) {
 if (analyzeVideoBtn) analyzeVideoBtn.addEventListener("click", analyzeVideo);
 if (renderVideoBtn) renderVideoBtn.addEventListener("click", renderDubbedVideo);
 
-loadHealth()
-  .then(loadVoices)
-  .catch((error) => {
-    statusEl.textContent = `Không kết nối được server: ${error.message}`;
-  });
+loadHealth().catch((error) => {
+  statusEl.textContent = `Không kết nối được server: ${error.message}`;
+});
+loadVoices().catch((error) => {
+  messageEl.textContent = `Không tải được danh sách giọng: ${error.message}`;
+});
+loadEmotionTags().catch(() => {
+  renderEmotionPopovers();
+});
+loadEffects().catch((error) => {
+  messageEl.textContent = `Không tải được hậu kỳ giọng: ${error.message}`;
+});
