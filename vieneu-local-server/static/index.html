@@ -319,6 +319,20 @@ Lan: [cười] Nếu ổn thì sau này bọc qua Tauri cũng nhẹ hơn.</texta
               </button>
             </div>
 
+            <div class="video-timing-panel">
+              <span class="editor-title">Cấu hình khớp frame</span>
+              <div class="video-timing-grid">
+                <label>
+                  <span class="field-title">Tốc độ chậm nhất</span>
+                  <input id="videoMinSpeed" type="number" value="0.85" min="0.5" max="1" step="0.05" />
+                </label>
+                <label>
+                  <span class="field-title">Tốc độ nhanh nhất</span>
+                  <input id="videoMaxSpeed" type="number" value="1.15" min="1" max="2" step="0.05" />
+                </label>
+              </div>
+            </div>
+
             <div id="videoTranscriptPanel" class="video-transcript-panel hidden">
               <div class="editor-title-container">
                 <span class="editor-title">Bản dịch tiếng Việt</span>

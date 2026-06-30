@@ -441,7 +441,13 @@ def render_video(req: VideoRenderRequest):
 
         from video_audio import build_timeline_audio, write_wav
 
-        timeline = build_timeline_audio(req.segments, audio_by_segment, sample_rate=sample_rate)
+        timeline = build_timeline_audio(
+            req.segments,
+            audio_by_segment,
+            sample_rate=sample_rate,
+            min_speed=req.timing_min_speed,
+            max_speed=req.timing_max_speed,
+        )
         if len(timeline) == 0:
             raise HTTPException(status_code=400, detail="Không có nội dung tiếng Việt để xuất video.")
 

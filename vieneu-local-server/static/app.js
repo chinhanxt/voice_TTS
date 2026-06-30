@@ -25,6 +25,8 @@ const detectedLanguageEl = document.querySelector("#detectedLanguage");
 const videoResultWrapper = document.querySelector("#videoResultWrapper");
 const videoResultEl = document.querySelector("#videoResult");
 const videoDownloadLink = document.querySelector("#videoDownloadLink");
+const videoMinSpeedEl = document.querySelector("#videoMinSpeed");
+const videoMaxSpeedEl = document.querySelector("#videoMaxSpeed");
 
 // Custom player elements
 const customPlayPauseBtn = document.querySelector("#customPlayPauseBtn");
@@ -73,6 +75,13 @@ function commonSettings() {
     batch_size: Number(document.querySelector("#batchSize").value),
     max_chars_per_chunk: Number(document.querySelector("#maxChars").value),
     temperature: Number(document.querySelector("#temperature").value),
+  };
+}
+
+function videoTimingSettings() {
+  return {
+    timing_min_speed: Number(videoMinSpeedEl?.value || 0.85),
+    timing_max_speed: Number(videoMaxSpeedEl?.value || 1.15),
   };
 }
 
@@ -437,26 +446,123 @@ async function generateConversation() {
 
 function renderVideoSegments(segments) {
   videoSegmentsEl.innerHTML = "";
-  currentVideoSegments = segments;
-  segments.forEach((segment, index) => {
+  currentVideoSegments = segments.map((segment) => ({
+    speed: null,
+    ...segment,
+  }));
+  currentVideoSegments.forEach((segment, index) => {
     const row = document.createElement("div");
     row.className = "video-segment-row";
     row.dataset.segmentId = segment.id;
     row.innerHTML = `
-      <div class="segment-time">${formatTime(segment.start)} - ${formatTime(segment.end)}</div>
-      <div class="segment-source"></div>
+      <div class="segment-frame-header">
+        <div>
+          <span class="segment-frame-id">Frame ${index + 1}</span>
+          <span class="segment-time">${formatTime(segment.start)} - ${formatTime(segment.end)}</span>
+        </div>
+        <button class="split-frame-btn" type="button">Tách frame</button>
+      </div>
+      <div class="segment-controls-grid">
+        <label>
+          <span>Bắt đầu</span>
+          <input class="segment-start" type="number" min="0" step="0.01" value="${Number(segment.start).toFixed(2)}" />
+        </label>
+        <label>
+          <span>Kết thúc</span>
+          <input class="segment-end" type="number" min="0.01" step="0.01" value="${Number(segment.end).toFixed(2)}" />
+        </label>
+        <label>
+          <span>Tốc độ</span>
+          <input class="segment-speed" type="number" min="0.5" max="2" step="0.05" placeholder="Auto" value="${segment.speed ?? ""}" />
+        </label>
+      </div>
+      <textarea class="segment-source" rows="2"></textarea>
       <textarea class="segment-translation" rows="3"></textarea>
     `;
-    row.querySelector(".segment-source").textContent = segment.source_text;
+    row.querySelector(".segment-source").value = segment.source_text || "";
     row.querySelector(".segment-translation").value = segment.vi_text || "";
+    row.querySelector(".segment-start").addEventListener("input", (event) => {
+      currentVideoSegments[index] = {
+        ...currentVideoSegments[index],
+        start: Number(event.target.value || 0),
+      };
+      updateFrameIds();
+    });
+    row.querySelector(".segment-end").addEventListener("input", (event) => {
+      currentVideoSegments[index] = {
+        ...currentVideoSegments[index],
+        end: Number(event.target.value || 0),
+      };
+      updateFrameIds();
+    });
+    row.querySelector(".segment-speed").addEventListener("input", (event) => {
+      currentVideoSegments[index] = {
+        ...currentVideoSegments[index],
+        speed: event.target.value === "" ? null : Number(event.target.value),
+      };
+    });
+    row.querySelector(".segment-source").addEventListener("input", (event) => {
+      currentVideoSegments[index] = {
+        ...currentVideoSegments[index],
+        source_text: event.target.value,
+      };
+    });
     row.querySelector(".segment-translation").addEventListener("input", (event) => {
       currentVideoSegments[index] = {
         ...currentVideoSegments[index],
         vi_text: event.target.value,
       };
     });
+    row.querySelector(".split-frame-btn").addEventListener("click", () => {
+      splitVideoFrame(index);
+    });
     videoSegmentsEl.appendChild(row);
   });
+}
+
+function splitTextNearMiddle(text) {
+  const clean = text || "";
+  if (!clean.trim()) return ["", ""];
+  const mid = Math.floor(clean.length / 2);
+  const leftSpace = clean.lastIndexOf(" ", mid);
+  const rightSpace = clean.indexOf(" ", mid + 1);
+  const splitAt = leftSpace > clean.length * 0.25 ? leftSpace : (rightSpace > -1 ? rightSpace : mid);
+  return [clean.slice(0, splitAt).trim(), clean.slice(splitAt).trim()];
+}
+
+function updateFrameIds() {
+  currentVideoSegments = currentVideoSegments.map((segment, index) => ({
+    ...segment,
+    id: `seg_${String(index + 1).padStart(4, "0")}`,
+  }));
+}
+
+function splitVideoFrame(index) {
+  const segment = currentVideoSegments[index];
+  if (!segment) return;
+  const start = Number(segment.start);
+  const end = Number(segment.end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+  const middle = Number(((start + end) / 2).toFixed(2));
+  const [sourceA, sourceB] = splitTextNearMiddle(segment.source_text);
+  const [viA, viB] = splitTextNearMiddle(segment.vi_text);
+  const first = {
+    ...segment,
+    start,
+    end: middle,
+    source_text: sourceA,
+    vi_text: viA,
+  };
+  const second = {
+    ...segment,
+    start: middle,
+    end,
+    source_text: sourceB,
+    vi_text: viB,
+  };
+  currentVideoSegments.splice(index, 1, first, second);
+  updateFrameIds();
+  renderVideoSegments(currentVideoSegments);
 }
 
 async function analyzeVideo() {
@@ -503,6 +609,7 @@ async function renderDubbedVideo() {
         voice_id: voiceEl.value || "",
         segments: currentVideoSegments,
         ...settings,
+        ...videoTimingSettings(),
       }),
     });
     videoResultEl.src = `${result.video_url}?t=${Date.now()}`;

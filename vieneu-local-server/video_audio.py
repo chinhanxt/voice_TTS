@@ -30,12 +30,12 @@ def fit_audio_to_samples(audio, target_samples: int) -> np.ndarray:
     return np.interp(target_positions, source_positions, source).astype(np.float32)
 
 
-def natural_target_samples(source_samples: int, slot_samples: int) -> int:
+def natural_target_samples(source_samples: int, slot_samples: int, *, min_speed: float, max_speed: float) -> int:
     if source_samples <= 0 or slot_samples <= 0:
         return max(0, slot_samples)
 
-    slowest_samples = int(round(source_samples / MIN_NATURAL_SPEED))
-    fastest_samples = max(1, int(round(source_samples / MAX_NATURAL_SPEED)))
+    slowest_samples = int(round(source_samples / min_speed))
+    fastest_samples = max(1, int(round(source_samples / max_speed)))
 
     if fastest_samples <= slot_samples <= slowest_samples:
         return slot_samples
@@ -49,6 +49,8 @@ def build_timeline_audio(
     audio_by_segment: dict[str, np.ndarray],
     *,
     sample_rate: int,
+    min_speed: float = MIN_NATURAL_SPEED,
+    max_speed: float = MAX_NATURAL_SPEED,
 ) -> np.ndarray:
     if not segments:
         return np.zeros(0, dtype=np.float32)
@@ -62,7 +64,15 @@ def build_timeline_audio(
         if end_sample <= start_sample:
             continue
         source = as_mono_float32(audio_by_segment.get(segment.id, np.zeros(0, dtype=np.float32)))
-        fitted_samples = natural_target_samples(len(source), end_sample - start_sample)
+        if segment.speed:
+            fitted_samples = max(1, int(round(len(source) / segment.speed)))
+        else:
+            fitted_samples = natural_target_samples(
+                len(source),
+                end_sample - start_sample,
+                min_speed=min_speed,
+                max_speed=max_speed,
+            )
         fitted = fit_audio_to_samples(
             source,
             fitted_samples,

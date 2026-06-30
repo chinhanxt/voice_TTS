@@ -7,6 +7,7 @@ class VideoSegment(BaseModel):
     id: str = Field(pattern=r"^seg_[0-9]{4}$")
     start: float = Field(ge=0)
     end: float = Field(gt=0)
+    speed: Optional[float] = Field(default=None, ge=0.5, le=2.0)
     source_text: str = Field(default="")
     vi_text: str = Field(default="")
 
@@ -36,6 +37,8 @@ class VideoRenderRequest(BaseModel):
     top_k: int = Field(default=25, ge=1, le=200)
     top_p: float = Field(default=0.95, ge=0.05, le=1.0)
     repetition_penalty: float = Field(default=1.2, ge=0.5, le=3.0)
+    timing_min_speed: float = Field(default=0.85, ge=0.5, le=1.0)
+    timing_max_speed: float = Field(default=1.15, ge=1.0, le=2.0)
 
     @field_validator("segments")
     @classmethod
@@ -43,6 +46,12 @@ class VideoRenderRequest(BaseModel):
         if not any(item.vi_text.strip() for item in segments):
             raise ValueError("at least one segment must contain Vietnamese text")
         return segments
+
+    @model_validator(mode="after")
+    def validate_timing_speed_order(self):
+        if self.timing_min_speed > self.timing_max_speed:
+            raise ValueError("timing_min_speed must be less than or equal to timing_max_speed")
+        return self
 
 
 class VideoRenderResponse(BaseModel):

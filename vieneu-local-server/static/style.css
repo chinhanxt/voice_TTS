@@ -407,6 +407,25 @@ select:focus {
   box-shadow: 0 0 0 3px var(--primary-glow);
 }
 
+input[type="number"],
+input[type="text"] {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 10px;
+  font-size: 13px;
+  background: var(--bg-card);
+  color: var(--text-main);
+  outline: none;
+  transition: var(--transition);
+}
+
+input[type="number"]:focus,
+input[type="text"]:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-glow);
+}
+
 .file-upload-wrapper {
   position: relative;
   width: 100%;
@@ -803,6 +822,7 @@ body.mode-video #cloneBlock {
 }
 
 .video-upload-panel,
+.video-timing-panel,
 .video-transcript-panel,
 .video-result-wrapper {
   display: flex;
@@ -820,6 +840,28 @@ body.mode-video #cloneBlock {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+.video-timing-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.video-timing-grid label,
+.segment-controls-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.video-timing-grid span,
+.segment-controls-grid span {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
 }
 
 .video-language-pill {
@@ -851,6 +893,34 @@ body.mode-video #cloneBlock {
   gap: 8px;
 }
 
+.segment-frame-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.segment-frame-id {
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 800;
+  margin-right: 8px;
+}
+
+.split-frame-btn {
+  min-height: 30px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.segment-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .segment-time {
   color: var(--primary);
   font-size: 12px;
@@ -861,6 +931,8 @@ body.mode-video #cloneBlock {
   color: var(--text-muted);
   font-size: 13px;
   line-height: 1.5;
+  min-height: 60px;
+  resize: vertical;
 }
 
 .segment-translation {

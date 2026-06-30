@@ -48,3 +48,39 @@ class VideoAudioTests(unittest.TestCase):
 
         self.assertEqual(len(timeline), 9)
         self.assertTrue(np.allclose(timeline, 1.0))
+
+    def test_build_timeline_uses_segment_speed_override(self):
+        from video_audio import build_timeline_audio
+        from video_models import VideoSegment
+
+        segments = [
+            VideoSegment(id="seg_0001", start=0.0, end=2.0, source_text="A", vi_text="Mot", speed=2.0),
+        ]
+        audio_by_segment = {"seg_0001": np.ones(10, dtype=np.float32)}
+
+        timeline = build_timeline_audio(segments, audio_by_segment, sample_rate=10)
+
+        self.assertEqual(len(timeline), 20)
+        self.assertTrue(np.allclose(timeline[:5], 1.0))
+        self.assertTrue(np.allclose(timeline[5:], 0.0))
+
+    def test_build_timeline_accepts_custom_natural_speed_limits(self):
+        from video_audio import build_timeline_audio
+        from video_models import VideoSegment
+
+        segments = [
+            VideoSegment(id="seg_0001", start=0.0, end=1.0, source_text="A", vi_text="Mot"),
+        ]
+        audio_by_segment = {"seg_0001": np.ones(4, dtype=np.float32)}
+
+        timeline = build_timeline_audio(
+            segments,
+            audio_by_segment,
+            sample_rate=10,
+            min_speed=0.5,
+            max_speed=2.0,
+        )
+
+        self.assertEqual(len(timeline), 10)
+        self.assertTrue(np.allclose(timeline[:8], 1.0))
+        self.assertTrue(np.allclose(timeline[8:], 0.0))
