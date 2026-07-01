@@ -135,9 +135,25 @@
                   </svg>
                   Kí tự tối đa / phân đoạn
                 </span>
-                <span id="maxCharsValue" class="slider-val">256</span>
+                <span id="maxCharsValue" class="slider-val">800</span>
               </div>
-              <input id="maxChars" type="range" value="256" min="64" max="1000" step="16" />
+              <input id="maxChars" type="range" value="800" min="80" max="5000" step="40" />
+            </label>
+          </div>
+
+          <div class="form-group">
+            <label for="crossfadeMs">
+              <div class="slider-header">
+                <span class="slider-title">
+                  <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 17c4-10 12-10 16 0"></path>
+                    <path d="M4 7c4 10 12 10 16 0"></path>
+                  </svg>
+                  Crossfade nối đoạn
+                </span>
+                <span id="crossfadeMsValue" class="slider-val">50ms</span>
+              </div>
+              <input id="crossfadeMs" type="range" value="50" min="0" max="500" step="10" />
             </label>
           </div>
 
@@ -192,6 +208,21 @@
               </div>
               <div id="speakerRows" class="speaker-list"></div>
             </div>
+            <div class="form-group">
+              <label for="turnSilence">
+                <div class="slider-header">
+                  <span class="slider-title">
+                    <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M4 12h4M16 12h4"></path>
+                      <path d="M11 8v8M13 8v8"></path>
+                    </svg>
+                    Nghỉ giữa lượt thoại
+                  </span>
+                  <span id="turnSilenceValue" class="slider-val">0.35s</span>
+                </div>
+                <input id="turnSilence" type="range" value="0.35" min="0" max="3" step="0.05" />
+              </label>
+            </div>
           </div>
 
         </div>
@@ -240,7 +271,18 @@
                   <div class="emotion-popover hidden" data-target="storyText"></div>
                 </div>
               </div>
-              <textarea id="storyText" rows="18">[cười] Xin chào! [hắng giọng] Tui là Nguyễn Chí Nhân. [thở dài] Mọi người hãy cùng trải nghiệm thử các hiệu ứng cảm xúc mới nhất nhé!</textarea>
+              <div class="editor-toolbar" data-editor-toolbar="storyText">
+                <button type="button" data-insert-tag="[storytelling]" data-tag-type="style" title="Kể chuyện">Kể chuyện</button>
+                <button type="button" data-insert-tag="[cười]" data-tag-type="effect" title="Cười">Cười</button>
+                <button type="button" data-insert-tag="[thở dài]" data-tag-type="effect" title="Thở dài">Thở dài</button>
+                <button type="button" data-insert-tag="[hắng giọng]" data-tag-type="effect" title="Hắng giọng">Hắng giọng</button>
+                <div class="toolbar-pause-control">
+                  <button type="button" data-insert-pause title="Chèn khoảng nghỉ">Pause</button>
+                  <input type="number" min="0.1" max="10" step="0.1" value="1.2" aria-label="Thời gian pause" />
+                  <span>s</span>
+                </div>
+              </div>
+              <textarea id="storyText" rows="18">[storytelling] Xin chào! Tui là Nguyễn Chí Nhân. Mọi người hãy cùng trải nghiệm thử VieNeu đọc văn bản dài, nối đoạn mượt và giữ nhịp tự nhiên nhé.</textarea>
             </div>
             <div class="editor-actions">
               <button id="generateStory" class="primary-action" type="button">
@@ -271,9 +313,22 @@
                   <div class="emotion-popover hidden" data-target="conversationText"></div>
                 </div>
               </div>
+              <div class="editor-toolbar" data-editor-toolbar="conversationText">
+                <button type="button" data-insert-tag="[storytelling]" data-tag-type="style" title="Kể chuyện">Kể chuyện</button>
+                <button type="button" data-insert-tag="[cười]" data-tag-type="effect" title="Cười">Cười</button>
+                <button type="button" data-insert-tag="[thở dài]" data-tag-type="effect" title="Thở dài">Thở dài</button>
+                <button type="button" data-insert-tag="[hắng giọng]" data-tag-type="effect" title="Hắng giọng">Hắng giọng</button>
+                <div class="toolbar-pause-control">
+                  <button type="button" data-insert-pause title="Chèn khoảng nghỉ">Pause</button>
+                  <input type="number" min="0.1" max="10" step="0.1" value="1.2" aria-label="Thời gian pause" />
+                  <span>s</span>
+                </div>
+              </div>
               <textarea id="conversationText" rows="18">Lan: Chào Minh, hôm nay mình test giao diện riêng cho VieNeu nhé.
 Minh: Ổn đó. Mình dùng preset khác nhau để nghe rõ từng vai.
-Lan: [cười] Nếu ổn thì sau này bọc qua Tauri cũng nhẹ hơn.</textarea>
+Lan: Nếu ổn thì sau này bọc qua Tauri cũng nhẹ hơn.
+[pause:1.2]
+Minh: Thêm khoảng nghỉ như vậy nghe giống podcast hơn.</textarea>
             </div>
             <div class="editor-actions">
               <button id="generateConversation" class="primary-action" type="button">
@@ -523,7 +578,10 @@ Lan: [cười] Nếu ổn thì sau này bọc qua Tauri cũng nhẹ hơn.</texta
               </div>
             </div>
             <div class="studio-actions">
-              <button id="undoEffectsBtn" type="button" title="Quay về bước chỉnh trước đó">Undo</button>
+              <div id="timelineRenderStatus" class="timeline-render-status clean" aria-live="polite">
+                <span class="render-dot"></span>
+                <span id="timelineRenderStatusText">Timeline sẵn sàng</span>
+              </div>
               <button id="resetEffectsBtn" type="button">Reset</button>
               <button id="applyEffectsBtn" type="button" disabled>Apply vào audio</button>
             </div>
@@ -539,32 +597,50 @@ Lan: [cười] Nếu ổn thì sau này bọc qua Tauri cũng nhẹ hơn.</texta
                 </button>
                 <span id="timelineClock">0:00 / 0:00</span>
               </div>
+              <div class="timeline-edit-tools">
+                <button id="addTimelineTrackBtn" type="button">+ Track</button>
+                <button id="splitClipBtn" type="button">Split</button>
+                <button id="deleteClipBtn" type="button" title="Xóa clip đang chọn">Delete</button>
+                <select id="clipVoiceSelect" title="Đổi giọng cho clip đang chọn">
+                  <option value="">Giọng hiện tại</option>
+                </select>
+              </div>
               <div class="timeline-zoom">
                 <span>Zoom</span>
                 <button type="button" data-zoom="out">−</button>
                 <button type="button" data-zoom="in">+</button>
               </div>
             </div>
-            <div id="timelineRuler" class="timeline-ruler">
-              <!-- ruler ticks dynamically generated -->
-            </div>
-            <div id="effectsTimeline" class="effects-timeline">
-              <div class="waveform-scroll-container" id="waveformScrollContainer">
-                <div class="waveform-relative-wrapper">
-                  <canvas id="studioWaveformCanvas"></canvas>
-                  <div id="waveformPlayhead" class="waveform-playhead"></div>
-                  <div id="waveformHoverhead" class="waveform-hoverhead hidden">
-                    <div class="hoverhead-time">0:00.0</div>
+            <div class="timeline-editor-layout">
+              <div class="timeline-headers-sidebar" id="timelineHeadersSidebar">
+                <div class="timeline-corner-cell">Tracks</div>
+                <div class="timeline-headers-list" id="timelineHeadersList"></div>
+              </div>
+              
+              <div class="timeline-scroll-area">
+                <div id="timelineRuler" class="timeline-ruler">
+                  <!-- ruler ticks dynamically generated -->
+                </div>
+                <div id="effectsTimeline" class="effects-timeline">
+                  <div class="waveform-scroll-container" id="waveformScrollContainer">
+                    <div class="waveform-relative-wrapper">
+                      <canvas id="studioWaveformCanvas"></canvas>
+                      <div id="clipTracksLayer" class="clip-tracks-layer"></div>
+                      <div id="waveformPlayhead" class="waveform-playhead"></div>
+                      <div id="waveformHoverhead" class="waveform-hoverhead hidden">
+                        <div class="hoverhead-time">0:00.0</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="waveform-empty-message" id="waveformEmptyMessage">
+                    <svg viewBox="0 0 24 24" width="36" height="36" stroke="currentColor" stroke-width="1.5" fill="none">
+                      <path d="M9 18V5l12-2v13"></path>
+                      <circle cx="6" cy="18" r="3"></circle>
+                      <circle cx="18" cy="16" r="3"></circle>
+                    </svg>
+                    <span>Chưa có audio. Hãy tạo audio trước khi chỉnh hậu kỳ.</span>
                   </div>
                 </div>
-              </div>
-              <div class="waveform-empty-message" id="waveformEmptyMessage">
-                <svg viewBox="0 0 24 24" width="36" height="36" stroke="currentColor" stroke-width="1.5" fill="none">
-                  <path d="M9 18V5l12-2v13"></path>
-                  <circle cx="6" cy="18" r="3"></circle>
-                  <circle cx="18" cy="16" r="3"></circle>
-                </svg>
-                <span>Chưa có audio. Hãy tạo audio trước khi chỉnh hậu kỳ.</span>
               </div>
             </div>
           </div>
@@ -572,10 +648,23 @@ Lan: [cười] Nếu ổn thì sau này bọc qua Tauri cũng nhẹ hơn.</texta
           <div class="studio-rack-shell">
             <div class="rack-title-row">
               <span>Effect Rack</span>
-              <small>Bật effect rồi chỉnh thông số để tinh chỉnh màu âm</small>
+              <small>Nhấn vào hiệu ứng để mở cửa sổ chỉnh thông số nổi</small>
             </div>
-            <div id="effectsRack" class="effects-rack"></div>
+            <div class="effects-rack-layout">
+              <div id="effectsRack" class="effects-rack-horizontal"></div>
+            </div>
           </div>
+        </div>
+      </div>
+
+      <!-- Floating draggable effect settings window -->
+      <div id="floatingEffectWindow" class="floating-effect-window hidden">
+        <div class="floating-effect-header" id="floatingEffectHeader">
+          <span id="floatingEffectTitle" class="floating-effect-title">Hiệu ứng</span>
+          <button class="floating-effect-close" type="button" id="closeFloatingEffectBtn" aria-label="Đóng">&times;</button>
+        </div>
+        <div id="floatingEffectBody" class="floating-effect-body">
+          <!-- Dynamic controls -->
         </div>
       </div>
     </div>
@@ -586,40 +675,24 @@ Lan: [cười] Nếu ổn thì sau này bọc qua Tauri cũng nhẹ hơn.</texta
       <div class="slash-menu-item selected" data-tag="[storytelling]" data-type="style" data-label="kể chuyện storytelling">
         <span>Kể chuyện</span><kbd>Tab</kbd>
       </div>
-      <div class="slash-menu-item" data-tag="[natural]" data-type="style" data-label="tự nhiên natural">
-        <span>Tự nhiên</span><kbd>Tab</kbd>
+      <div class="slash-menu-label">Cảm xúc VieNeu</div>
+      <div class="slash-menu-item" data-tag="[cười]" data-type="effect" data-label="cười cuoi vui">
+        <span>[cười]</span><kbd>Tab</kbd>
       </div>
-      <div class="slash-menu-label">Hiệu ứng giọng</div>
-      <div class="slash-menu-item" data-tag="[laugh]" data-type="effect" data-label="laugh cười cuoi">
-        <span>[laugh]</span><kbd>Tab</kbd>
+      <div class="slash-menu-item" data-tag="[thở dài]" data-type="effect" data-label="thở dài tho dai">
+        <span>[thở dài]</span><kbd>Tab</kbd>
       </div>
-      <div class="slash-menu-item" data-tag="[chuckle]" data-type="effect" data-label="chuckle cười khẽ">
-        <span>[chuckle]</span><kbd>Tab</kbd>
+      <div class="slash-menu-item" data-tag="[hắng giọng]" data-type="effect" data-label="hắng giọng hang giong">
+        <span>[hắng giọng]</span><kbd>Tab</kbd>
       </div>
-      <div class="slash-menu-item" data-tag="[gasp]" data-type="effect" data-label="gasp giật mình">
-        <span>[gasp]</span><kbd>Tab</kbd>
-      </div>
-      <div class="slash-menu-item" data-tag="[cough]" data-type="effect" data-label="cough ho">
-        <span>[cough]</span><kbd>Tab</kbd>
-      </div>
-      <div class="slash-menu-item" data-tag="[sigh]" data-type="effect" data-label="sigh thở dài">
-        <span>[sigh]</span><kbd>Tab</kbd>
-      </div>
-      <div class="slash-menu-item" data-tag="[groan]" data-type="effect" data-label="groan rên">
-        <span>[groan]</span><kbd>Tab</kbd>
-      </div>
-      <div class="slash-menu-item" data-tag="[sniff]" data-type="effect" data-label="sniff khịt mũi">
-        <span>[sniff]</span><kbd>Tab</kbd>
-      </div>
-      <div class="slash-menu-item" data-tag="[shush]" data-type="effect" data-label="shush suỵt">
-        <span>[shush]</span><kbd>Tab</kbd>
-      </div>
-      <div class="slash-menu-item" data-tag="[clear throat]" data-type="effect" data-label="clear throat hắng giọng">
-        <span>[clear throat]</span><kbd>Tab</kbd>
+      <div class="slash-menu-label">Podcast</div>
+      <div class="slash-menu-item" data-tag="[pause:1.2]" data-type="effect" data-label="pause nghỉ nghi khoảng nghỉ">
+        <span>[pause:1.2]</span><kbd>Tab</kbd>
       </div>
     </div>
 
     <script src="/tagInsertion.js"></script>
+    <script src="/timelineEditor.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

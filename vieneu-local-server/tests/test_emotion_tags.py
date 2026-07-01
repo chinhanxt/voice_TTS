@@ -7,11 +7,13 @@ class EmotionTagsTest(unittest.TestCase):
 
         tags = catalog()
         supported = {item["tag"] for item in tags if item["supported"]}
-        future = {item["tag"] for item in tags if not item["supported"]}
 
-        self.assertIn("[natural]", supported)
+        self.assertNotIn("[natural]", supported)
         self.assertIn("[storytelling]", supported)
-        self.assertIn("[laugh]", future)
+        self.assertIn("[cười]", supported)
+        self.assertIn("[thở dài]", supported)
+        self.assertIn("[hắng giọng]", supported)
+        self.assertEqual(len(tags), 4)
 
     def test_parse_style_segments_uses_supported_line_tags(self):
         from emotion_tags import parse_style_segments
@@ -29,16 +31,10 @@ class EmotionTagsTest(unittest.TestCase):
             ],
         )
 
-    def test_strip_unsupported_tags_removes_future_tags_and_reports_warnings(self):
+    def test_strip_unsupported_tags_keeps_unknown_tags_for_vieneu_parser(self):
         from emotion_tags import strip_unsupported_tags
 
-        cleaned, warnings = strip_unsupported_tags("[laugh] Xin chào [sigh] bạn.")
+        cleaned, warnings = strip_unsupported_tags("[custom] Xin chào bạn.")
 
-        self.assertEqual(cleaned, "Xin chào bạn.")
-        self.assertEqual(
-            warnings,
-            [
-                "Tag [laugh] chưa được VieNeu hỗ trợ nên đã bỏ qua.",
-                "Tag [sigh] chưa được VieNeu hỗ trợ nên đã bỏ qua.",
-            ],
-        )
+        self.assertEqual(cleaned, "[custom] Xin chào bạn.")
+        self.assertEqual(warnings, [])

@@ -33,23 +33,35 @@ const effectsStudioModal = document.querySelector("#effectsStudioModal");
 const closeEffectsStudioBtn = document.querySelector("#closeEffectsStudioBtn");
 const effectsPresetEl = document.querySelector("#effectsPreset");
 const effectsRackEl = document.querySelector("#effectsRack");
+const floatingEffectWindow = document.querySelector("#floatingEffectWindow");
+const floatingEffectHeader = document.querySelector("#floatingEffectHeader");
+const floatingEffectTitle = document.querySelector("#floatingEffectTitle");
+const floatingEffectBody = document.querySelector("#floatingEffectBody");
+const closeFloatingEffectBtn = document.querySelector("#closeFloatingEffectBtn");
 const effectsTimelineEl = document.querySelector("#effectsTimeline");
 const timelinePlayBtn = document.querySelector("#timelinePlayBtn");
 const timelineClockEl = document.querySelector("#timelineClock");
+const addTimelineTrackBtn = document.querySelector("#addTimelineTrackBtn");
+const splitClipBtn = document.querySelector("#splitClipBtn");
+const clipVoiceSelect = document.querySelector("#clipVoiceSelect");
 const resetEffectsBtn = document.querySelector("#resetEffectsBtn");
-const undoEffectsBtn = document.querySelector("#undoEffectsBtn");
 const applyEffectsBtn = document.querySelector("#applyEffectsBtn");
+const timelineRenderStatus = document.querySelector("#timelineRenderStatus");
+const timelineRenderStatusText = document.querySelector("#timelineRenderStatusText");
 
 // New Waveform & Custom Preset selectors
 const customPresetTrigger = document.querySelector("#customPresetTrigger");
 const customPresetLabel = document.querySelector("#customPresetLabel");
 const customPresetMenu = document.querySelector("#customPresetMenu");
 const studioWaveformCanvas = document.querySelector("#studioWaveformCanvas");
+const clipTracksLayer = document.querySelector("#clipTracksLayer");
 const waveformScrollContainer = document.querySelector("#waveformScrollContainer");
 const waveformPlayhead = document.querySelector("#waveformPlayhead");
 const waveformHoverhead = document.querySelector("#waveformHoverhead");
 const waveformEmptyMessage = document.querySelector("#waveformEmptyMessage");
 const timelineRuler = document.querySelector("#timelineRuler");
+const timelineHeadersSidebar = document.querySelector("#timelineHeadersSidebar");
+const timelineHeadersList = document.querySelector("#timelineHeadersList");
 
 // Custom player elements
 const customPlayPauseBtn = document.querySelector("#customPlayPauseBtn");
@@ -77,22 +89,80 @@ let previewAudioFilename = null;
 let previewAudioUrl = "";
 let previewTimerId = null;
 let previewRequestSerial = 0;
+let timelineRenderTimerId = null;
+let timelineRenderSerial = 0;
+let timelineAudioDirty = false;
+let timelineRenderInFlight = false;
+let timelineRenderQueued = false;
+let timelineRenderStatusTimer = null;
 let effectsUndoStack = [];
 let isRestoringEffects = false;
 let effectDefinitions = [];
 let effectPresets = {};
+let effectsState = {};
+let selectedEffectType = "";
+let timelineState = null;
+let initialTimelineState = null;
+let timelineTrackCounter = 1;
+let timelineUndoStack = [];
+
+function updateTimelineState(newState, pushHistory = true) {
+  if (!newState) return;
+  if (pushHistory && timelineState) {
+    timelineUndoStack.push(cloneTimelineState(timelineState));
+    if (timelineUndoStack.length > 50) {
+      timelineUndoStack.shift();
+    }
+  }
+  timelineState = newState;
+  if (pushHistory) {
+    timelineAudioDirty = true;
+    setTimelineRenderStatus("pending", "Có chỉnh sửa, chờ render");
+  }
+  renderClipVoiceOptions();
+  syncEffectsFromSelectedClip();
+  updateWaveformView();
+}
+
+function updateSelectedTimelineClip(updater) {
+  if (!timelineState?.selectedClipId) return null;
+  for (const track of timelineState.tracks) {
+    const index = track.clips.findIndex((clip) => clip.id === timelineState.selectedClipId);
+    if (index >= 0) {
+      const nextClip = updater({ ...track.clips[index] });
+      track.clips[index] = nextClip;
+      return nextClip;
+    }
+  }
+  return null;
+}
+
+function undoTimelineChange() {
+  if (timelineUndoStack.length === 0) return;
+  const previous = timelineUndoStack.pop();
+  timelineState = previous;
+  renderClipVoiceOptions();
+  syncEffectsFromSelectedClip();
+  updateWaveformView();
+}
+
+function setTimelineRenderStatus(state, text) {
+  if (!timelineRenderStatus || !timelineRenderStatusText) return;
+  clearTimeout(timelineRenderStatusTimer);
+  timelineRenderStatus.className = `timeline-render-status ${state}`;
+  timelineRenderStatusText.textContent = text;
+  if (state === "done") {
+    timelineRenderStatusTimer = setTimeout(() => {
+      timelineRenderStatus.className = "timeline-render-status clean";
+      timelineRenderStatusText.textContent = "Timeline sẵn sàng";
+    }, 1800);
+  }
+}
 let emotionTags = [
-  { tag: "[natural]", label: "Tự nhiên", supported: true, type: "style" },
   { tag: "[storytelling]", label: "Kể chuyện", supported: true, type: "style" },
-  { tag: "[laugh]", label: "Cười", supported: false, type: "effect" },
-  { tag: "[chuckle]", label: "Cười khẽ", supported: false, type: "effect" },
-  { tag: "[gasp]", label: "Giật mình", supported: false, type: "effect" },
-  { tag: "[cough]", label: "Ho", supported: false, type: "effect" },
-  { tag: "[sigh]", label: "Thở dài", supported: false, type: "effect" },
-  { tag: "[groan]", label: "Groan", supported: false, type: "effect" },
-  { tag: "[sniff]", label: "Sniff", supported: false, type: "effect" },
-  { tag: "[shush]", label: "Shush", supported: false, type: "effect" },
-  { tag: "[clear throat]", label: "Hắng giọng", supported: false, type: "effect" },
+  { tag: "[cười]", label: "Cười", supported: true, type: "effect" },
+  { tag: "[thở dài]", label: "Thở dài", supported: true, type: "effect" },
+  { tag: "[hắng giọng]", label: "Hắng giọng", supported: true, type: "effect" },
 ];
 
 // Audio context & visualization
@@ -104,6 +174,10 @@ let animationId = null;
 let currentAudioBuffer = null;
 let pixelsPerSecond = 80;
 const audioBufferCache = new Map();
+
+function cloneTimelineState(state) {
+  return state ? JSON.parse(JSON.stringify(state)) : null;
+}
 
 async function apiJson(path, options = {}) {
   const response = await fetch(path, options);
@@ -126,6 +200,7 @@ function commonSettings() {
     device: selectedValue("device"),
     batch_size: Number(document.querySelector("#batchSize").value),
     max_chars_per_chunk: Number(document.querySelector("#maxChars").value),
+    crossfade_ms: Number(document.querySelector("#crossfadeMs").value),
     temperature: Number(document.querySelector("#temperature").value),
     effects_preset: effectsPresetEl?.value || "",
     effects_chain: currentEffectsChain(),
@@ -134,14 +209,6 @@ function commonSettings() {
 
 function selectedVoiceOption() {
   return voiceEl?.options?.[voiceEl.selectedIndex] || null;
-}
-
-function selectedVoiceEngine() {
-  return selectedVoiceOption()?.dataset?.engine || "";
-}
-
-function isChatterboxTurboSelected() {
-  return selectedVoiceEngine() === "chatterbox_turbo" || (voiceEl?.value || "").startsWith("voicebox:chatterbox_turbo:");
 }
 
 function setVoiceMode(mode) {
@@ -159,12 +226,7 @@ function updateVoiceModeUi() {
 }
 
 function syncVoiceModeForSelectedVoice() {
-  if (isChatterboxTurboSelected()) {
-    setVoiceMode("clone");
-    messageEl.textContent = "Chatterbox Turbo cần audio mẫu. Hãy upload file mẫu trong phần Clone.";
-  } else {
-    updateVoiceModeUi();
-  }
+  updateVoiceModeUi();
 }
 
 function videoTimingSettings() {
@@ -233,8 +295,9 @@ function renderResult(result) {
   baseAudioUrl = result.audio_url || "";
   previewAudioFilename = null;
   previewAudioUrl = "";
+  timelineAudioDirty = false;
+  setTimelineRenderStatus("clean", "Timeline sẵn sàng");
   effectsUndoStack = [];
-  if (undoEffectsBtn) undoEffectsBtn.disabled = true;
   // Set the playback rate based on the speed slider
   playerEl.playbackRate = parseFloat(speedBar.value);
   
@@ -253,6 +316,7 @@ function renderResult(result) {
 
   // Load and draw waveform
   loadWaveformForUrl(playerEl.src);
+  initializePostTimeline(Number(result.duration_seconds) || 0);
 }
 
 function resetResult() {
@@ -263,9 +327,14 @@ function resetResult() {
   previewAudioFilename = null;
   previewAudioUrl = "";
   effectsUndoStack = [];
-  if (undoEffectsBtn) undoEffectsBtn.disabled = true;
   if (videoResultEl) videoResultEl.removeAttribute("src");
   if (videoResultWrapper) videoResultWrapper.classList.add("hidden");
+  timelineState = null;
+  initialTimelineState = null;
+  timelineUndoStack = [];
+  timelineAudioDirty = false;
+  setTimelineRenderStatus("clean", "Timeline sẵn sàng");
+  renderClipTimeline();
   durationEl.textContent = "--";
   speedEl.textContent = "--";
   chunksEl.textContent = "--";
@@ -302,6 +371,44 @@ function insertTagInto(textarea, tag, tagType = "effect") {
   textarea.selectionStart = textarea.selectionEnd = start + insertion.length;
   textarea.focus();
   textarea.dispatchEvent(new Event("input"));
+}
+
+function insertToolbarTag(textarea, tag, tagType = "effect") {
+  if (!textarea) return;
+  if (tagType === "style") {
+    const start = textarea.selectionStart;
+    const text = textarea.value;
+    const lineStart = text.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const beforeLine = text.slice(0, lineStart);
+    const lineAndAfter = text.slice(lineStart).replace(/^\s*\[(natural|storytelling)\]\s*/i, "");
+    const prefix = `${tag} `;
+    textarea.value = beforeLine + prefix + lineAndAfter;
+    textarea.selectionStart = textarea.selectionEnd = lineStart + prefix.length;
+    textarea.focus();
+    textarea.dispatchEvent(new Event("input"));
+    return;
+  }
+  insertTagInto(textarea, tag, tagType);
+}
+
+function setupEditorToolbars() {
+  document.querySelectorAll("[data-editor-toolbar]").forEach((toolbar) => {
+    const textarea = document.getElementById(toolbar.dataset.editorToolbar);
+    if (!textarea) return;
+    toolbar.querySelectorAll("[data-insert-tag]").forEach((button) => {
+      button.addEventListener("click", () => {
+        insertToolbarTag(textarea, button.dataset.insertTag, button.dataset.tagType || "effect");
+      });
+    });
+    toolbar.querySelectorAll("[data-insert-pause]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const input = button.parentElement?.querySelector("input");
+        const seconds = Math.max(0.1, Math.min(10, Number(input?.value || 1.2)));
+        const label = Number.isInteger(seconds) ? seconds.toFixed(0) : seconds.toFixed(1);
+        insertTagInto(textarea, `[pause:${label}]`, "effect");
+      });
+    });
+  });
 }
 
 function renderEmotionPopovers() {
@@ -345,6 +452,26 @@ function cloneEffectsChain(chain) {
   return JSON.parse(JSON.stringify(chain || []));
 }
 
+function buildDefaultEffectsState() {
+  const state = {};
+  effectDefinitions.forEach((effect) => {
+    state[effect.type] = {
+      enabled: false,
+      params: effectDefaultParams(effect.type),
+    };
+  });
+  return state;
+}
+
+function ensureEffectsState() {
+  if (!effectDefinitions.length) return;
+  const defaults = buildDefaultEffectsState();
+  effectsState = { ...defaults, ...effectsState };
+  Object.keys(effectsState).forEach((type) => {
+    if (!defaults[type]) delete effectsState[type];
+  });
+}
+
 function effectsChainKey(chain) {
   return JSON.stringify(cloneEffectsChain(chain));
 }
@@ -357,13 +484,16 @@ function pushEffectsUndoState() {
     effectsUndoStack.push(current);
     if (effectsUndoStack.length > 50) effectsUndoStack.shift();
   }
-  if (undoEffectsBtn) undoEffectsBtn.disabled = effectsUndoStack.length === 0;
 }
 
 function markEffectsDirty() {
   if (isRestoringEffects) return;
   if (effectsPresetEl) effectsPresetEl.value = "";
   if (customPresetLabel) customPresetLabel.textContent = "Custom";
+  if (applyCurrentEffectsToSelectedClip()) {
+    scheduleTimelineRenderPreview();
+    return;
+  }
   scheduleEffectsPreview();
 }
 
@@ -442,41 +572,140 @@ function scheduleEffectsPreview() {
 
 async function ensureFreshEffectsPreviewBeforePlay() {
   clearTimeout(previewTimerId);
+  if (timelineState && timelineClipPayloads().length) {
+    if (timelineAudioDirty) {
+      await renderTimelineAudio({ play: true });
+    } else {
+      await playerEl.play().catch(() => {});
+    }
+    return;
+  }
+  if (!currentEffectsChain().length) {
+    await playerEl.play().catch(() => {});
+    return;
+  }
   await renderEffectsPreview({ play: true });
 }
 
-function setEffectsChain(chain = [], options = {}) {
-  const byType = new Map(chain.map((item) => [item.type, item]));
-  document.querySelectorAll(".effect-module").forEach((module) => {
-    const type = module.dataset.effectType;
-    const selected = byType.get(type);
-    const enabled = module.querySelector(".effect-enabled");
-    enabled.checked = Boolean(selected?.enabled);
-    module.classList.toggle("active", enabled.checked);
-    module.querySelectorAll("[data-param]").forEach((input) => {
-      const paramName = input.dataset.param;
-      const value = selected?.params?.[paramName] ?? effectDefaultParams(type)[paramName];
-      input.value = value;
-      const valueEl = module.querySelector(`[data-param-value="${paramName}"]`);
-      if (valueEl) valueEl.textContent = value;
+function timelineClipPayloads() {
+  if (!timelineState) return [];
+  return timelineState.tracks
+    .flatMap((track) => track.clips || [])
+    .filter((clip) => (clip.text || "").trim())
+    .map((clip) => ({
+      id: clip.id,
+      start: Number(clip.start || 0),
+      text: clip.text,
+      voice_id: clip.voiceId || voiceEl?.value || "",
+      effects_chain: cloneEffectsChain(clip.effects_chain || []),
+    }));
+}
+
+function applyCurrentEffectsToSelectedClip() {
+  const selectedClip = selectedTimelineClip();
+  if (!selectedClip?.text) return false;
+  const chain = cloneEffectsChain(currentEffectsChain());
+  updateSelectedTimelineClip((clip) => ({ ...clip, effects_chain: chain }));
+  renderClipTimeline();
+  return true;
+}
+
+async function renderTimelineAudio({ play = false, commit = false } = {}) {
+  const clips = timelineClipPayloads();
+  if (!clips.length) return null;
+  if (timelineRenderInFlight) {
+    timelineRenderQueued = true;
+    setTimelineRenderStatus("pending", "Đang xếp render cuối");
+    return null;
+  }
+  timelineRenderInFlight = true;
+  setTimelineRenderStatus("rendering", "Đang render timeline...");
+  const serial = ++timelineRenderSerial;
+  clearTimeout(timelineRenderTimerId);
+  const resumeAt = playerEl.currentTime || 0;
+  const wasPlaying = !playerEl.paused;
+  const settings = commonSettings();
+  messageEl.textContent = "Đang render lại timeline theo clip...";
+  try {
+    const result = await apiJson("/timeline/render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        clips,
+        device: settings.device,
+        batch_size: settings.batch_size,
+        max_chars_per_chunk: settings.max_chars_per_chunk,
+        crossfade_ms: settings.crossfade_ms,
+        temperature: settings.temperature,
+      }),
     });
+    if (serial !== timelineRenderSerial) return null;
+    timelineAudioDirty = false;
+    if (commit) {
+      currentAudioFilename = result.filename || currentAudioFilename;
+      baseAudioFilename = currentAudioFilename;
+      baseAudioUrl = result.audio_url || baseAudioUrl;
+      previewAudioFilename = null;
+      previewAudioUrl = "";
+    }
+    setPlayerPreviewSource(result.audio_url, result.filename, resumeAt, play || wasPlaying);
+    elapsedEl.textContent = typeof result.elapsed_seconds === "number" ? `${result.elapsed_seconds}s` : elapsedEl.textContent;
+    durationEl.textContent = `${result.duration_seconds}s`;
+    chunksEl.textContent = `${result.chunks_count}`;
+    const cacheText = result.cache_hits ? `, cache ${result.cache_hits}/${clips.length}` : "";
+    setTimelineRenderStatus("done", `Render xong ${result.clips_count || clips.length} clip${cacheText}`);
+    messageEl.textContent = `Đã render ${result.clips_count || clips.length} clip riêng.`;
+    return result;
+  } finally {
+    timelineRenderInFlight = false;
+    if (timelineRenderQueued || timelineAudioDirty) {
+      timelineRenderQueued = false;
+      scheduleTimelineRenderPreview();
+    }
+  }
+}
+
+function scheduleTimelineRenderPreview() {
+  if (!timelineClipPayloads().length) return;
+  timelineAudioDirty = true;
+  setTimelineRenderStatus("pending", "Đang chờ render");
+  clearTimeout(timelineRenderTimerId);
+  if (timelineRenderInFlight) {
+    timelineRenderQueued = true;
+    setTimelineRenderStatus("pending", "Đang xếp render cuối");
+    return;
+  }
+  timelineRenderTimerId = setTimeout(() => {
+    renderTimelineAudio().catch((error) => {
+      timelineRenderInFlight = false;
+      setTimelineRenderStatus("error", "Render lỗi");
+      messageEl.textContent = `Lỗi render timeline: ${error.message}`;
+    });
+  }, 800);
+}
+
+function setEffectsChain(chain = [], options = {}) {
+  effectsState = buildDefaultEffectsState();
+  chain.forEach((effect) => {
+    if (!effectsState[effect.type]) return;
+    effectsState[effect.type] = {
+      enabled: Boolean(effect.enabled),
+      params: { ...effectDefaultParams(effect.type), ...(effect.params || {}) },
+    };
   });
+  selectedEffectType = chain.find((effect) => effect.enabled)?.type || selectedEffectType || effectDefinitions[0]?.type || "";
+  renderEffectsRack();
   if (options.preview !== false) {
     scheduleEffectsPreview();
   }
 }
 
 function currentEffectsChain() {
-  if (!effectsRackEl) return [];
-  return [...effectsRackEl.querySelectorAll(".effect-module")]
-    .map((module) => {
-      const type = module.dataset.effectType;
-      const enabled = module.querySelector(".effect-enabled").checked;
-      const params = {};
-      module.querySelectorAll("[data-param]").forEach((input) => {
-        params[input.dataset.param] = Number(input.value);
-      });
-      return { type, enabled, params };
+  ensureEffectsState();
+  return effectDefinitions
+    .map((effect) => {
+      const state = effectsState[effect.type] || { enabled: false, params: effectDefaultParams(effect.type) };
+      return { type: effect.type, enabled: Boolean(state.enabled), params: state.params };
     })
     .filter((item) => item.enabled);
 }
@@ -533,8 +762,6 @@ function drawRoundedRect(ctx, x, y, width, height, radius) {
 
 function drawStudioWaveform(ctx, width, height) {
   if (!currentAudioBuffer) return;
-  const channelData = currentAudioBuffer.getChannelData(0);
-  const totalSamples = channelData.length;
   
   ctx.fillStyle = "#0b0a0f";
   ctx.fillRect(0, 0, width, height);
@@ -550,40 +777,53 @@ function drawStudioWaveform(ctx, width, height) {
     ctx.lineTo(gridX, height);
     ctx.stroke();
   }
+}
+
+function drawClipWaveform(canvas, startSec, endSec, width, height) {
+  if (!currentAudioBuffer || !canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+  
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  
+  ctx.clearRect(0, 0, width, height);
+  
+  const sampleRate = currentAudioBuffer.sampleRate;
+  const channelData = currentAudioBuffer.getChannelData(0);
+  const totalSamples = channelData.length;
+  
+  const startSample = Math.max(0, Math.floor(startSec * sampleRate));
+  const endSample = Math.min(totalSamples, Math.floor(endSec * sampleRate));
+  const clipSamples = endSample - startSample;
+  
+  if (clipSamples <= 0) return;
   
   const centerY = height / 2;
-  const barWidth = 2;
-  const barGap = 1;
-  const step = Math.max(1, Math.floor((totalSamples / width) * (barWidth + barGap)));
+  const barWidth = 1.5;
+  const barGap = 1.5;
+  const step = Math.max(1, Math.floor((clipSamples / width) * (barWidth + barGap)));
   
-  // Beautiful gradients
-  const activeGradient = ctx.createLinearGradient(0, 0, 0, height);
-  activeGradient.addColorStop(0, "#db2777");
-  activeGradient.addColorStop(0.5, "#a855f7");
-  activeGradient.addColorStop(1, "#6366f1");
-  
-  const inactiveGradient = ctx.createLinearGradient(0, 0, 0, height);
-  inactiveGradient.addColorStop(0, "rgba(219, 39, 119, 0.2)");
-  inactiveGradient.addColorStop(0.5, "rgba(168, 85, 247, 0.2)");
-  inactiveGradient.addColorStop(1, "rgba(99, 102, 241, 0.2)");
-  
-  const currentTime = playerEl.currentTime || 0;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
   
   for (let x = 0; x < width; x += (barWidth + barGap)) {
-    const sampleIndex = Math.floor((x / width) * totalSamples);
+    const relativeSampleIndex = Math.floor((x / width) * clipSamples);
+    const sampleIndex = startSample + relativeSampleIndex;
+    
     let maxVal = 0;
     for (let i = 0; i < step && (sampleIndex + i) < totalSamples; i++) {
       const val = Math.abs(channelData[sampleIndex + i]);
       if (val > maxVal) maxVal = val;
     }
     
-    const peakHeight = Math.max(3, maxVal * (height - 30));
-    const timeAtX = (x / width) * duration;
-    ctx.fillStyle = (timeAtX <= currentTime) ? activeGradient : inactiveGradient;
-    
+    const peakHeight = Math.max(2, maxVal * (height - 8));
     const barX = x;
     const barY = centerY - peakHeight / 2;
-    drawRoundedRect(ctx, barX, barY, barWidth, peakHeight, 1);
+    drawRoundedRect(ctx, barX, barY, barWidth, peakHeight, 0.7);
   }
 }
 
@@ -624,6 +864,419 @@ function renderRuler(duration) {
   }
 }
 
+function currentEditorMode() {
+  if (document.body.classList.contains("mode-conversation")) return "conversation";
+  if (document.body.classList.contains("mode-video")) return "video";
+  return "story";
+}
+
+function selectedVoiceName(voiceId) {
+  const voice = voices.find((item) => item.id === voiceId);
+  return voice?.name || voiceId || "Giọng hiện tại";
+}
+
+function speakerKey(value) {
+  return (value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase("vi-VN");
+}
+
+function conversationSpeakerVoices() {
+  return [...document.querySelectorAll(".speaker-row")].map((row) => ({
+    name: row.querySelector(".speaker-name")?.value?.trim() || "Speaker",
+    voiceId: row.querySelector(".speaker-voice")?.value || voiceEl?.value || "",
+  }));
+}
+
+function buildConversationClipTimeline(duration) {
+  const lines = document.querySelector("#conversationText").value
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter((line) => /^[^:]{1,40}:\s+/.test(line));
+  if (!lines.length) return window.TimelineEditor.createTimeline({ duration, voiceId: voiceEl?.value || "" });
+  const speakerVoiceMap = new Map(conversationSpeakerVoices().map((item) => [speakerKey(item.name), item.voiceId]));
+  const speakerNames = [...new Set(lines.map((line) => line.split(":")[0].trim()))];
+  const tracks = speakerNames.map((name, index) => ({
+    id: `track-${index + 1}`,
+    name,
+    clips: [],
+  }));
+  const step = duration / lines.length;
+  let clipCounter = 1;
+  lines.forEach((line, index) => {
+    const [rawSpeaker, ...textParts] = line.split(":");
+    const speaker = rawSpeaker.trim();
+    const text = textParts.join(":").trim();
+    const track = tracks.find((item) => item.name === speaker);
+    const start = Math.round(index * step * 1000) / 1000;
+    const end = Math.round((index === lines.length - 1 ? duration : (index + 1) * step) * 1000) / 1000;
+    track.clips.push({
+      id: `clip-${clipCounter++}`,
+      start,
+      end,
+      sourceStart: start,
+      voiceId: speakerVoiceMap.get(speakerKey(speaker)) || voiceEl?.value || "",
+      label: speaker,
+      text,
+      effects_chain: [],
+    });
+  });
+  timelineTrackCounter = tracks.length;
+  return { selectedClipId: "clip-1", tracks };
+}
+
+function buildVideoClipTimeline(duration) {
+  const segments = currentVideoSegments.filter((segment) => Number.isFinite(segment.start) && Number.isFinite(segment.end));
+  if (!segments.length) return window.TimelineEditor.createTimeline({ duration, voiceId: voiceEl?.value || "" });
+  return {
+    selectedClipId: "clip-1",
+    tracks: [
+      {
+        id: "track-1",
+        name: selectedVoiceName(voiceEl?.value),
+        clips: segments.map((segment, index) => ({
+          id: `clip-${index + 1}`,
+          start: Math.max(0, segment.start),
+          end: Math.max(segment.start, segment.end),
+          sourceStart: Math.max(0, segment.start),
+          voiceId: voiceEl?.value || "",
+          label: `Frame ${index + 1}`,
+        })),
+      },
+    ],
+  };
+}
+
+function initializePostTimeline(duration) {
+  const mode = currentEditorMode();
+  let initialTimeline;
+  if (mode === "conversation") {
+    initialTimeline = buildConversationClipTimeline(duration);
+  } else if (mode === "video") {
+    initialTimeline = buildVideoClipTimeline(duration);
+  } else {
+    initialTimeline = window.TimelineEditor.createTimeline({
+      duration,
+      voiceId: voiceEl?.value || "",
+      label: "Story",
+    });
+    if (initialTimeline.tracks[0]?.clips[0]) {
+      initialTimeline.tracks[0].clips[0].text = document.querySelector("#storyText")?.value || "";
+      initialTimeline.tracks[0].clips[0].effects_chain = [];
+    }
+  }
+  timelineUndoStack = [];
+  initialTimelineState = cloneTimelineState(initialTimeline);
+  timelineTrackCounter = initialTimeline.tracks.length;
+  updateTimelineState(initialTimeline, false);
+}
+
+function selectedTimelineClip() {
+  if (!timelineState) return null;
+  for (const track of timelineState.tracks) {
+    const clip = track.clips.find((item) => item.id === timelineState.selectedClipId);
+    if (clip) return clip;
+  }
+  return null;
+}
+
+function syncEffectsFromSelectedClip() {
+  const clip = selectedTimelineClip();
+  if (clip?.text) {
+    setEffectsChain(clip.effects_chain || [], { preview: false });
+  }
+}
+
+function selectTimelineClip(clipId, { render = true } = {}) {
+  if (!timelineState) return;
+  timelineState.selectedClipId = clipId;
+  renderClipVoiceOptions();
+  syncEffectsFromSelectedClip();
+  if (render) renderClipTimeline();
+}
+
+function renderClipVoiceOptions() {
+  if (!clipVoiceSelect) return;
+  const selectedClip = selectedTimelineClip();
+  clipVoiceSelect.innerHTML = `<option value="">Đổi giọng clip</option>`;
+  voices.forEach((voice) => {
+    const option = document.createElement("option");
+    option.value = voice.id;
+    option.textContent = voice.name;
+    clipVoiceSelect.appendChild(option);
+  });
+  clipVoiceSelect.disabled = !selectedClip;
+  if (selectedClip?.voiceId) clipVoiceSelect.value = selectedClip.voiceId;
+}
+
+function getSnappedPosition(newStart, duration, currentClipId) {
+  const snapThreshold = 0.12; // seconds
+  let snappedStart = newStart;
+  let showSnap = false;
+  let snapTime = null;
+  
+  // Snap to integer seconds
+  const roundedSec = Math.round(newStart);
+  if (Math.abs(newStart - roundedSec) < snapThreshold) {
+    snappedStart = roundedSec;
+    showSnap = true;
+    snapTime = roundedSec;
+  }
+  
+  const roundedEndSec = Math.round(newStart + duration);
+  if (!showSnap && Math.abs((newStart + duration) - roundedEndSec) < snapThreshold) {
+    snappedStart = roundedEndSec - duration;
+    showSnap = true;
+    snapTime = roundedEndSec;
+  }
+  
+  // Snap to playhead
+  if (playerEl && !showSnap) {
+    const playheadTime = playerEl.currentTime || 0;
+    if (Math.abs(newStart - playheadTime) < snapThreshold) {
+      snappedStart = playheadTime;
+      showSnap = true;
+      snapTime = playheadTime;
+    } else if (Math.abs((newStart + duration) - playheadTime) < snapThreshold) {
+      snappedStart = playheadTime - duration;
+      showSnap = true;
+      snapTime = playheadTime;
+    }
+  }
+  
+  // Snap to other clips
+  if (!showSnap && timelineState) {
+    for (const track of timelineState.tracks) {
+      for (const otherClip of track.clips) {
+        if (otherClip.id === currentClipId) continue;
+        // Snap start to other clip's end
+        if (Math.abs(newStart - otherClip.end) < snapThreshold) {
+          snappedStart = otherClip.end;
+          showSnap = true;
+          snapTime = otherClip.end;
+          break;
+        }
+        // Snap end to other clip's start
+        if (Math.abs((newStart + duration) - otherClip.start) < snapThreshold) {
+          snappedStart = otherClip.start - duration;
+          showSnap = true;
+          snapTime = otherClip.start;
+          break;
+        }
+      }
+      if (showSnap) break;
+    }
+  }
+  
+  return { start: snappedStart, showSnap, snapTime };
+}
+
+function renderClipTimeline() {
+  if (!clipTracksLayer) return;
+  clipTracksLayer.innerHTML = "";
+  if (timelineHeadersList) timelineHeadersList.innerHTML = "";
+  
+  if (!timelineState || !currentAudioBuffer) {
+    clipTracksLayer.classList.add("hidden");
+    if (timelineHeadersSidebar) timelineHeadersSidebar.classList.add("hidden");
+    return;
+  }
+  clipTracksLayer.classList.remove("hidden");
+  if (timelineHeadersSidebar) timelineHeadersSidebar.classList.remove("hidden");
+  
+  // Track selection fade logic
+  const activeTrackId = timelineState.tracks.find(t => t.clips.some(c => c.id === timelineState.selectedClipId))?.id || null;
+  if (activeTrackId) {
+    clipTracksLayer.classList.add("has-selection");
+    if (timelineHeadersList) timelineHeadersList.classList.add("has-selection");
+  } else {
+    clipTracksLayer.classList.remove("has-selection");
+    if (timelineHeadersList) timelineHeadersList.classList.remove("has-selection");
+  }
+  
+  const width = Math.max((currentAudioBuffer.duration || 0) * pixelsPerSecond, waveformScrollContainer?.clientWidth || 0);
+  const trackHeight = 58;
+  const height = Math.max(trackHeight, timelineState.tracks.length * trackHeight);
+  clipTracksLayer.style.width = `${width}px`;
+  clipTracksLayer.style.height = `${height}px`;
+  
+  // Clear any old drop handlers
+  clipTracksLayer.ondragover = null;
+  clipTracksLayer.ondrop = null;
+  
+  // Ensure snap line exists
+  let snapLine = document.getElementById("timelineSnapLine");
+  if (!snapLine) {
+    snapLine = document.createElement("div");
+    snapLine.id = "timelineSnapLine";
+    snapLine.style.position = "absolute";
+    snapLine.style.top = "0";
+    snapLine.style.bottom = "0";
+    snapLine.style.width = "1.5px";
+    snapLine.style.background = "#db2777";
+    snapLine.style.boxShadow = "0 0 8px #db2777";
+    snapLine.style.zIndex = "20";
+    snapLine.style.pointerEvents = "none";
+    snapLine.style.display = "none";
+    clipTracksLayer.appendChild(snapLine);
+  }
+  
+  timelineState.tracks.forEach((track, trackIndex) => {
+    const isRowActive = activeTrackId === track.id;
+    const row = document.createElement("div");
+    row.className = `clip-track-row ${isRowActive ? "active-track" : ""}`;
+    row.dataset.trackId = track.id;
+    row.style.top = `${trackIndex * trackHeight}px`;
+    row.style.height = `${trackHeight}px`;
+    clipTracksLayer.appendChild(row);
+    
+    // Add track cell in sidebar
+    if (timelineHeadersList) {
+      const headerCell = document.createElement("div");
+      headerCell.className = `track-header-cell ${isRowActive ? "active-track" : ""}`;
+      headerCell.style.height = `${trackHeight}px`;
+      headerCell.innerHTML = `
+        <span>${track.name}</span>
+        ${timelineState.tracks.length > 1 ? `<button class="delete-track-btn" title="Xóa track này" type="button">&times;</button>` : ''}
+      `;
+      timelineHeadersList.appendChild(headerCell);
+      
+      const delBtn = headerCell.querySelector(".delete-track-btn");
+      if (delBtn) {
+        delBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const next = JSON.parse(JSON.stringify(timelineState));
+          const tIndex = next.tracks.findIndex(t => t.id === track.id);
+          if (tIndex >= 0) {
+            next.tracks.splice(tIndex, 1);
+            const remainingClips = next.tracks.flatMap(t => t.clips);
+            if (!remainingClips.some(c => c.id === next.selectedClipId)) {
+              next.selectedClipId = remainingClips.length > 0 ? remainingClips[0].id : null;
+            }
+            updateTimelineState(next);
+          }
+        });
+      }
+    }
+    
+    track.clips.forEach((clip) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.draggable = false;
+      item.className = `timeline-clip ${clip.id === timelineState.selectedClipId ? "selected" : ""}`;
+      item.dataset.clipId = clip.id;
+      item.style.left = `${clip.start * pixelsPerSecond}px`;
+      const clipWidth = Math.max(36, (clip.end - clip.start) * pixelsPerSecond);
+      item.style.width = `${clipWidth}px`;
+      item.style.top = `${trackIndex * trackHeight + 10}px`;
+      
+      // Dynamic speaker-specific colors
+      if (typeof getAvatarGradient === "function") {
+        item.style.background = getAvatarGradient(clip.label || track.name);
+      }
+      
+      item.innerHTML = `
+        <canvas class="clip-waveform-canvas"></canvas>
+        <div class="clip-text-overlay">
+          <span>${clip.label || "Clip"}</span>
+          <small>${selectedVoiceName(clip.voiceId)}</small>
+        </div>
+      `;
+      
+      item.addEventListener("click", () => {
+        if (timelineState.selectedClipId !== clip.id) {
+          selectTimelineClip(clip.id);
+        }
+      });
+      
+      // Pointer drag interaction
+      item.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        item.setPointerCapture(event.pointerId);
+        
+        if (timelineState.selectedClipId !== clip.id) {
+          selectTimelineClip(clip.id, { render: false });
+          document.querySelectorAll(".timeline-clip").forEach(c => c.classList.remove("selected"));
+          item.classList.add("selected");
+        }
+        
+        const startX = event.clientX;
+        const startY = event.clientY;
+        const clipStartVal = clip.start;
+        const clipDuration = clip.end - clip.start;
+        const initialTrackIndex = trackIndex;
+        
+        let currentTrackIndex = trackIndex;
+        let finalStart = clip.start;
+        let targetTrackId = track.id;
+        
+        const clipTracksRect = clipTracksLayer.getBoundingClientRect();
+        item.classList.add("dragging");
+        
+        const onPointerMove = (moveEvent) => {
+          const deltaX = (moveEvent.clientX - startX) / pixelsPerSecond;
+          let newStart = Math.max(0, clipStartVal + deltaX);
+          
+          const snapResult = getSnappedPosition(newStart, clipDuration, clip.id);
+          newStart = snapResult.start;
+          
+          const sLine = document.getElementById("timelineSnapLine");
+          if (snapResult.showSnap && sLine) {
+            sLine.style.left = `${snapResult.snapTime * pixelsPerSecond}px`;
+            sLine.style.display = "block";
+          } else if (sLine) {
+            sLine.style.display = "none";
+          }
+          
+          finalStart = newStart;
+          
+          const relativeY = moveEvent.clientY - clipTracksRect.top;
+          let trackIdx = Math.floor(relativeY / trackHeight);
+          
+          if (trackIdx >= timelineState.tracks.length) {
+            const nextState = window.TimelineEditor.addTrack(timelineState, { name: `Track ${timelineState.tracks.length + 1}` });
+            timelineState = nextState;
+            updateWaveformView();
+          }
+          
+          trackIdx = Math.min(timelineState.tracks.length - 1, Math.max(0, trackIdx));
+          currentTrackIndex = trackIdx;
+          targetTrackId = timelineState.tracks[trackIdx].id;
+          
+          item.style.left = `${newStart * pixelsPerSecond}px`;
+          item.style.top = `${trackIdx * trackHeight + 10}px`;
+        };
+        
+        const onPointerUp = (upEvent) => {
+          item.releasePointerCapture(event.pointerId);
+          item.classList.remove("dragging");
+          const sLine = document.getElementById("timelineSnapLine");
+          if (sLine) sLine.style.display = "none";
+          
+          item.removeEventListener("pointermove", onPointerMove);
+          item.removeEventListener("pointerup", onPointerUp);
+          
+          if (finalStart !== clipStartVal || currentTrackIndex !== initialTrackIndex) {
+            const nextState = window.TimelineEditor.moveClip(timelineState, clip.id, targetTrackId, finalStart);
+            updateTimelineState(nextState);
+          } else {
+            renderClipTimeline();
+          }
+        };
+        
+        item.addEventListener("pointermove", onPointerMove);
+        item.addEventListener("pointerup", onPointerUp);
+      });
+      
+      clipTracksLayer.appendChild(item);
+      
+      const clipCanvas = item.querySelector(".clip-waveform-canvas");
+      if (clipCanvas) {
+        drawClipWaveform(clipCanvas, clip.start, clip.end, clipWidth, 38);
+      }
+    });
+  });
+}
+
 function formatTimeMillisecond(secs) {
   const m = Math.floor(secs / 60);
   const s = Math.floor(secs % 60);
@@ -643,9 +1296,13 @@ function updateWaveformView() {
   const duration = currentAudioBuffer.duration;
   const canvasWidth = duration * pixelsPerSecond;
   const dpr = window.devicePixelRatio || 1;
-  const rectHeight = 230;
+  const trackCount = Math.max(1, timelineState?.tracks?.length || 1);
+  const rectHeight = Math.max(280, trackCount * 58);
+  if (effectsTimelineEl) effectsTimelineEl.style.minHeight = `${rectHeight}px`;
+  if (waveformScrollContainer) waveformScrollContainer.style.height = `${rectHeight}px`;
   
   studioWaveformCanvas.style.width = `${canvasWidth}px`;
+  studioWaveformCanvas.style.height = `${rectHeight}px`;
   studioWaveformCanvas.width = canvasWidth * dpr;
   studioWaveformCanvas.height = rectHeight * dpr;
   
@@ -654,6 +1311,7 @@ function updateWaveformView() {
   
   drawStudioWaveform(ctx, canvasWidth, rectHeight);
   renderRuler(duration);
+  renderClipTimeline();
   updatePlayheadPosition();
 }
 
@@ -727,10 +1385,9 @@ function renderCustomPresetsMenu() {
 
 function renderEffectsRack() {
   if (!effectsRackEl) return;
+  ensureEffectsState();
   effectsRackEl.innerHTML = "";
   
-  // Sort effectDefinitions: simple parameters (Gain, Pitch Shift, Highpass, Lowpass) first,
-  // complex parameters (Delay, Compressor, Reverb, Chorus) later to keep the grid symmetrical
   const sortedDefinitions = [...effectDefinitions].sort((a, b) => {
     const aCount = Object.keys(a.params || {}).length;
     const bCount = Object.keys(b.params || {}).length;
@@ -738,48 +1395,86 @@ function renderEffectsRack() {
   });
   
   sortedDefinitions.forEach((effect) => {
-    const module = document.createElement("div");
-    module.className = "effect-module";
-    module.dataset.effectType = effect.type;
-    
-    const controls = Object.entries(effect.params || {}).map(([name, spec]) => `
+    const state = effectsState[effect.type] || { enabled: false };
+    const button = document.createElement("button");
+    const isWinOpen = floatingEffectWindow && !floatingEffectWindow.classList.contains("hidden");
+    button.className = `effect-rack-btn ${state.enabled ? "active" : ""} ${selectedEffectType === effect.type && isWinOpen ? "selected" : ""}`;
+    button.type = "button";
+    button.dataset.effectType = effect.type;
+    button.innerHTML = `
+      <span class="effect-status-dot"></span>
+      <span>${effect.label}</span>
+    `;
+    button.addEventListener("click", () => {
+      selectedEffectType = effect.type;
+      if (floatingEffectWindow) {
+        floatingEffectWindow.classList.remove("hidden");
+      }
+      renderEffectsRack();
+      renderEffectConfigPanel();
+    });
+    effectsRackEl.appendChild(button);
+  });
+}
+
+function renderEffectConfigPanel() {
+  if (!floatingEffectBody || !floatingEffectTitle) return;
+  const effect = effectDefinitions.find((item) => item.type === selectedEffectType) || effectDefinitions[0];
+  if (!effect) {
+    floatingEffectBody.innerHTML = `<div class="effect-config-empty">Chưa có effect để chỉnh.</div>`;
+    return;
+  }
+  selectedEffectType = effect.type;
+  floatingEffectTitle.textContent = `${effect.label}`;
+  
+  const state = effectsState[effect.type] || { enabled: false, params: effectDefaultParams(effect.type) };
+  const controls = Object.entries(effect.params || {}).map(([name, spec]) => {
+    const value = state.params?.[name] ?? spec.default;
+    return `
       <div class="effect-slider">
         <div class="effect-slider-header">
           <span>${name.replaceAll("_", " ")}</span>
-          <b data-param-value="${name}">${spec.default}</b>
+          <b data-param-value="${name}">${value}</b>
         </div>
-        <input data-param="${name}" type="range" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${spec.default}" />
+        <input data-param="${name}" type="range" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${value}" />
       </div>
-    `).join("");
-    
-    module.innerHTML = `
+    `;
+  }).join("");
+  floatingEffectBody.innerHTML = `
+    <div class="effect-module active">
       <div class="effect-module-head">
         <label class="toggle-row">
-          <input class="effect-enabled" type="checkbox" />
-          <span>${effect.label}</span>
+          <input class="effect-enabled" type="checkbox" ${state.enabled ? "checked" : ""} />
+          <span>Bật/Tắt hiệu ứng</span>
         </label>
         <small>${effect.description}</small>
       </div>
       <div class="effect-controls">${controls}</div>
-    `;
-    
-    module.querySelector(".effect-enabled").addEventListener("pointerdown", pushEffectsUndoState);
-    module.querySelector(".effect-enabled").addEventListener("change", (event) => {
-      module.classList.toggle("active", event.target.checked);
+    </div>
+  `;
+  const enabled = floatingEffectBody.querySelector(".effect-enabled");
+  enabled.addEventListener("pointerdown", pushEffectsUndoState);
+  enabled.addEventListener("change", (event) => {
+    effectsState[effect.type] = {
+      enabled: event.target.checked,
+      params: { ...effectDefaultParams(effect.type), ...(effectsState[effect.type]?.params || {}) },
+    };
+    renderEffectsRack();
+    markEffectsDirty();
+  });
+  floatingEffectBody.querySelectorAll("[data-param]").forEach((input) => {
+    input.addEventListener("pointerdown", pushEffectsUndoState);
+    input.addEventListener("focus", pushEffectsUndoState);
+    input.addEventListener("input", () => {
+      const current = effectsState[effect.type] || { enabled: false, params: effectDefaultParams(effect.type) };
+      effectsState[effect.type] = {
+        enabled: current.enabled,
+        params: { ...current.params, [input.dataset.param]: Number(input.value) },
+      };
+      const valueEl = floatingEffectBody.querySelector(`[data-param-value="${input.dataset.param}"]`);
+      if (valueEl) valueEl.textContent = input.value;
       markEffectsDirty();
     });
-    
-    module.querySelectorAll("[data-param]").forEach((input) => {
-      input.addEventListener("pointerdown", pushEffectsUndoState);
-      input.addEventListener("focus", pushEffectsUndoState);
-      input.addEventListener("input", () => {
-        const valueEl = module.querySelector(`[data-param-value="${input.dataset.param}"]`);
-        if (valueEl) valueEl.textContent = input.value;
-        markEffectsDirty();
-      });
-    });
-    
-    effectsRackEl.appendChild(module);
   });
 }
 
@@ -790,6 +1485,8 @@ async function loadEffects() {
   ]);
   effectDefinitions = effectsData.effects || [];
   effectPresets = presetsData.presets || {};
+  effectsState = buildDefaultEffectsState();
+  selectedEffectType = effectDefinitions[0]?.type || "";
   if (effectsPresetEl) {
     effectsPresetEl.innerHTML = `<option value="">Clean</option>`;
     Object.entries(effectPresets).forEach(([id, preset]) => {
@@ -1069,6 +1766,7 @@ async function loadVoices() {
   fillSelect(voiceEl, voices[0]?.id);
   syncVoiceModeForSelectedVoice();
   renderSpeakerRows();
+  renderClipVoiceOptions();
 }
 
 async function generateStory() {
@@ -1076,9 +1774,6 @@ async function generateStory() {
   setBusy(true, "Đang xử lý tạo giọng đọc truyện...");
   try {
     const form = new FormData();
-    if (isChatterboxTurboSelected()) {
-      setVoiceMode("clone");
-    }
     const mode = selectedValue("voiceMode");
     const settings = commonSettings();
     form.set("mode", mode);
@@ -1087,6 +1782,7 @@ async function generateStory() {
     form.set("device", settings.device);
     form.set("batch_size", settings.batch_size);
     form.set("max_chars_per_chunk", settings.max_chars_per_chunk);
+    form.set("crossfade_ms", settings.crossfade_ms);
     form.set("temperature", settings.temperature);
     form.set("effects_preset", settings.effects_preset);
     form.set("effects_chain_json", JSON.stringify(settings.effects_chain));
@@ -1120,11 +1816,13 @@ async function generateConversation() {
       body: JSON.stringify({
         script: document.querySelector("#conversationText").value,
         speakers,
+        turn_silence_seconds: Number(document.querySelector("#turnSilence").value),
         ...settings,
       }),
     });
     renderResult(result);
-    messageEl.textContent = `Đã hoàn tất ${result.turns_count} lượt hội thoại.`;
+    const pauseInfo = result.pauses_count ? `, ${result.pauses_count} khoảng nghỉ` : "";
+    messageEl.textContent = `Đã hoàn tất ${result.turns_count} lượt hội thoại${pauseInfo}.`;
     await loadHealth();
   } catch (error) {
     messageEl.textContent = `Lỗi: ${error.message}`;
@@ -1354,16 +2052,24 @@ const temperatureInput = document.querySelector("#temperature");
 const temperatureValue = document.querySelector("#temperatureValue");
 const maxCharsInput = document.querySelector("#maxChars");
 const maxCharsValue = document.querySelector("#maxCharsValue");
+const crossfadeMsInput = document.querySelector("#crossfadeMs");
+const crossfadeMsValue = document.querySelector("#crossfadeMsValue");
+const turnSilenceInput = document.querySelector("#turnSilence");
+const turnSilenceValue = document.querySelector("#turnSilenceValue");
 
 function updateSliderValues() {
   batchSizeValue.textContent = batchSizeInput.value;
   temperatureValue.textContent = temperatureInput.value;
   maxCharsValue.textContent = maxCharsInput.value;
+  crossfadeMsValue.textContent = `${crossfadeMsInput.value}ms`;
+  turnSilenceValue.textContent = `${Number(turnSilenceInput.value).toFixed(2)}s`;
 }
 
 batchSizeInput.addEventListener("input", updateSliderValues);
 temperatureInput.addEventListener("input", updateSliderValues);
 maxCharsInput.addEventListener("input", updateSliderValues);
+crossfadeMsInput.addEventListener("input", updateSliderValues);
+turnSilenceInput.addEventListener("input", updateSliderValues);
 
 // Custom Player Event Listeners
 customPlayPauseBtn.addEventListener("click", async () => {
@@ -1423,7 +2129,7 @@ playerEl.addEventListener("timeupdate", () => {
     const dpr = window.devicePixelRatio || 1;
     const ctx = studioWaveformCanvas.getContext("2d");
     const rectWidth = currentAudioBuffer.duration * pixelsPerSecond;
-    drawStudioWaveform(ctx, rectWidth, 230);
+    drawStudioWaveform(ctx, rectWidth, studioWaveformCanvas.clientHeight || 230);
   }
 });
 
@@ -1832,6 +2538,7 @@ document.querySelectorAll(".emotion-trigger-btn").forEach(btn => {
 document.body.classList.add("mode-story");
 updateSliderValues();
 renderEmotionPopovers();
+setupEditorToolbars();
 resizeCanvas();
 draw();
 
@@ -1859,7 +2566,6 @@ document.addEventListener("click", () => {
 
 if (resetEffectsBtn) {
   resetEffectsBtn.addEventListener("click", () => {
-    pushEffectsUndoState();
     effectsPresetEl.value = "";
     if (customPresetLabel) customPresetLabel.textContent = "Clean";
     if (customPresetMenu) {
@@ -1868,27 +2574,28 @@ if (resetEffectsBtn) {
       if (cleanItem) cleanItem.classList.add("selected");
     }
     setEffectsChain([]);
-    restoreBaseAudio();
-  });
-}
-if (undoEffectsBtn) {
-  undoEffectsBtn.disabled = true;
-  undoEffectsBtn.addEventListener("click", () => {
-    const previous = effectsUndoStack.pop();
-    undoEffectsBtn.disabled = effectsUndoStack.length === 0;
-    if (!previous) return;
-    isRestoringEffects = true;
-    effectsPresetEl.value = "";
-    if (customPresetLabel) customPresetLabel.textContent = previous.length ? "Custom" : "Clean";
-    setEffectsChain(previous, { preview: false });
-    isRestoringEffects = false;
-    scheduleEffectsPreview();
+    if (initialTimelineState) {
+      timelineUndoStack = [];
+      timelineTrackCounter = initialTimelineState.tracks.length;
+      updateTimelineState(cloneTimelineState(initialTimelineState), false);
+      restoreBaseAudio();
+      timelineAudioDirty = false;
+      setTimelineRenderStatus("clean", "Đã reset về timeline gốc");
+    } else {
+      restoreBaseAudio();
+    }
   });
 }
 if (applyEffectsBtn) {
   applyEffectsBtn.addEventListener("click", async () => {
     if (!baseAudioFilename) return;
     try {
+      if (timelineState && timelineClipPayloads().length) {
+        messageEl.textContent = "Đang apply timeline theo từng clip...";
+        await renderTimelineAudio({ commit: true });
+        messageEl.textContent = "Đã apply timeline từng clip.";
+        return;
+      }
       messageEl.textContent = "Đang apply hậu kỳ vào audio hiện tại...";
       const result = await apiJson("/effects/apply", {
         method: "POST",
@@ -1926,22 +2633,181 @@ if (openEffectsStudioBtn && effectsStudioModal) {
 if (closeEffectsStudioBtn && effectsStudioModal) {
   closeEffectsStudioBtn.addEventListener("click", () => {
     effectsStudioModal.classList.add("hidden");
+    if (floatingEffectWindow) floatingEffectWindow.classList.add("hidden");
   });
 }
 if (effectsStudioModal) {
   effectsStudioModal.addEventListener("click", (event) => {
     if (event.target === effectsStudioModal) {
       effectsStudioModal.classList.add("hidden");
+      if (floatingEffectWindow) floatingEffectWindow.classList.add("hidden");
     }
   });
 }
+async function toggleTimelinePlay() {
+  if (!playerEl || !playerEl.src) return;
+  if (playerEl.paused) {
+    await ensureFreshEffectsPreviewBeforePlay();
+  } else {
+    playerEl.pause();
+  }
+}
+
 if (timelinePlayBtn) {
-  timelinePlayBtn.addEventListener("click", async () => {
-    if (!playerEl.src) return;
-    if (playerEl.paused) {
-      await ensureFreshEffectsPreviewBeforePlay();
+  timelinePlayBtn.addEventListener("click", toggleTimelinePlay);
+}
+
+const deleteClipBtn = document.querySelector("#deleteClipBtn");
+
+if (addTimelineTrackBtn) {
+  addTimelineTrackBtn.addEventListener("click", () => {
+    if (!timelineState && currentAudioBuffer) {
+      initializePostTimeline(currentAudioBuffer.duration || playerEl.duration || 0);
+    }
+    if (!timelineState) return;
+    timelineTrackCounter += 1;
+    const next = window.TimelineEditor.addTrack(timelineState, { name: `Track ${timelineTrackCounter}` });
+    updateTimelineState(next);
+  });
+}
+
+if (splitClipBtn) {
+  splitClipBtn.addEventListener("click", () => {
+    if (!timelineState || !timelineState.selectedClipId) return;
+    const next = window.TimelineEditor.splitClip(timelineState, timelineState.selectedClipId, playerEl.currentTime || 0);
+    updateTimelineState(next);
+  });
+}
+
+function deleteSelectedClip() {
+  if (!timelineState || !timelineState.selectedClipId) return;
+  const clipId = timelineState.selectedClipId;
+  const next = JSON.parse(JSON.stringify(timelineState));
+  let removed = false;
+  for (const track of next.tracks) {
+    const idx = track.clips.findIndex(c => c.id === clipId);
+    if (idx >= 0) {
+      track.clips.splice(idx, 1);
+      removed = true;
+      break;
+    }
+  }
+  if (removed) {
+    next.selectedClipId = null;
+    const remaining = next.tracks.flatMap(t => t.clips);
+    if (remaining.length > 0) {
+      next.selectedClipId = remaining[0].id;
+    }
+    updateTimelineState(next);
+  }
+}
+
+if (deleteClipBtn) {
+  deleteClipBtn.addEventListener("click", deleteSelectedClip);
+}
+
+if (clipVoiceSelect) {
+  clipVoiceSelect.addEventListener("change", () => {
+    if (!timelineState || !timelineState.selectedClipId || !clipVoiceSelect.value) return;
+    const next = window.TimelineEditor.setClipVoice(timelineState, timelineState.selectedClipId, clipVoiceSelect.value);
+    updateTimelineState(next);
+    scheduleTimelineRenderPreview();
+  });
+}
+
+// Synced ruler scrolling and track header scrolling
+if (waveformScrollContainer) {
+  waveformScrollContainer.addEventListener("scroll", () => {
+    if (timelineRuler) {
+      timelineRuler.scrollLeft = waveformScrollContainer.scrollLeft;
+    }
+    if (timelineHeadersList) {
+      timelineHeadersList.scrollTop = waveformScrollContainer.scrollTop;
+    }
+  });
+}
+
+// Mouse Wheel Zoom (Ctrl + Wheel) and horizontal scroll (Wheel only)
+if (waveformScrollContainer) {
+  waveformScrollContainer.addEventListener("wheel", (event) => {
+    if (event.ctrlKey) {
+      event.preventDefault();
+      const rect = waveformScrollContainer.getBoundingClientRect();
+      const mouseXInContainer = event.clientX - rect.left;
+      const mouseXInContent = mouseXInContainer + waveformScrollContainer.scrollLeft;
+      
+      const timeAtMouse = mouseXInContent / pixelsPerSecond;
+      
+      if (event.deltaY < 0) {
+        pixelsPerSecond = Math.min(600, pixelsPerSecond * 1.15);
+      } else {
+        pixelsPerSecond = Math.max(20, pixelsPerSecond / 1.15);
+      }
+      
+      updateWaveformView();
+      
+      const newMouseXInContent = timeAtMouse * pixelsPerSecond;
+      waveformScrollContainer.scrollLeft = newMouseXInContent - mouseXInContainer;
     } else {
-      playerEl.pause();
+      // Horizontal scroll
+      event.preventDefault();
+      waveformScrollContainer.scrollLeft += event.deltaY;
+    }
+  }, { passive: false });
+}
+
+// Keyboard shortcuts for DAW operations: Undo (Ctrl + Z), Delete/Backspace (Delete selected clip), Space (Play/Pause when mouse is in timeline)
+let isMouseInTimeline = false;
+let isFocusedInTimeline = false;
+
+if (effectsTimelineEl) {
+  effectsTimelineEl.addEventListener("mouseenter", () => {
+    isMouseInTimeline = true;
+  });
+  effectsTimelineEl.addEventListener("mouseleave", () => {
+    isMouseInTimeline = false;
+  });
+}
+
+document.addEventListener("click", (e) => {
+  if (effectsTimelineEl && effectsTimelineEl.contains(e.target)) {
+    isFocusedInTimeline = true;
+  } else {
+    isFocusedInTimeline = false;
+  }
+});
+
+window.addEventListener("keydown", (event) => {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
+    return;
+  }
+  
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+    event.preventDefault();
+    undoTimelineChange();
+  }
+  
+  if (event.key === "Delete" || event.key === "Backspace") {
+    event.preventDefault();
+    deleteSelectedClip();
+  }
+  
+  if ((event.key === " " || event.code === "Space") && (isMouseInTimeline || isFocusedInTimeline)) {
+    event.preventDefault();
+    toggleTimelinePlay();
+  }
+});
+
+// Click empty space in tracks layer to deselect selected clip
+if (clipTracksLayer) {
+  clipTracksLayer.addEventListener("click", (event) => {
+    if (event.target === clipTracksLayer || event.target.classList.contains("clip-track-row")) {
+      if (timelineState && timelineState.selectedClipId) {
+        timelineState.selectedClipId = null;
+        renderClipVoiceOptions();
+        setEffectsChain([], { preview: false });
+        renderClipTimeline();
+      }
     }
   });
 }
@@ -2019,3 +2885,57 @@ loadEmotionTags().catch(() => {
 loadEffects().catch((error) => {
   messageEl.textContent = `Không tải được hậu kỳ giọng: ${error.message}`;
 });
+
+// Close button click for floating settings window
+if (closeFloatingEffectBtn) {
+  closeFloatingEffectBtn.addEventListener("click", () => {
+    if (floatingEffectWindow) {
+      floatingEffectWindow.classList.add("hidden");
+      renderEffectsRack();
+    }
+  });
+}
+
+// Drag and drop helper for floating window
+function makeElementDraggable(elmnt, header) {
+  let pos1 = 0, pos2 = 0, pos3 = 0, pos4 = 0;
+  if (header) {
+    header.onpointerdown = dragMouseDown;
+  } else {
+    elmnt.onpointerdown = dragMouseDown;
+  }
+
+  function dragMouseDown(e) {
+    if (e.target.closest('button') || e.target.closest('input') || e.target.closest('select')) return; // Avoid drag on controls
+    e.preventDefault();
+    pos3 = e.clientX;
+    pos4 = e.clientY;
+    document.onpointermove = elementDrag;
+    document.onpointerup = closeDragElement;
+    if (elmnt.setPointerCapture) {
+      elmnt.setPointerCapture(e.pointerId);
+    }
+  }
+
+  function elementDrag(e) {
+    e.preventDefault();
+    pos1 = pos3 - e.clientX;
+    pos2 = pos4 - e.clientY;
+    pos3 = e.clientX;
+    pos4 = e.clientY;
+    elmnt.style.top = (elmnt.offsetTop - pos2) + "px";
+    elmnt.style.left = (elmnt.offsetLeft - pos1) + "px";
+  }
+
+  function closeDragElement(e) {
+    document.onpointermove = null;
+    document.onpointerup = null;
+    if (elmnt.releasePointerCapture) {
+      elmnt.releasePointerCapture(e.pointerId);
+    }
+  }
+}
+
+if (floatingEffectWindow && floatingEffectHeader) {
+  makeElementDraggable(floatingEffectWindow, floatingEffectHeader);
+}

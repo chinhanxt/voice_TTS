@@ -1,5 +1,5 @@
 import argparse
-import asyncio
+import hashlib
 import json
 import os
 import re
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import soundfile as sf
+import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -28,16 +29,19 @@ from audio_effects import (
 from emotion_tags import catalog as emotion_tag_catalog
 from emotion_tags import parse_style_segments as parse_supported_style_segments
 from emotion_tags import strip_unsupported_tags
+from longform import (
+    concatenate_audio_chunks as concatenate_longform_chunks,
+    parse_podcast_script,
+    split_text_into_natural_chunks,
+)
 from vieneu import Vieneu
-from vieneu_utils.core_utils import join_audio_chunks, split_text_into_chunks
+from vieneu_utils.core_utils import join_audio_chunks
 from video_asr import FasterWhisperAsrProvider
 from video_jobs import JobStore
 from video_language import display_name_for, normalize_language_code
 from video_media import extract_audio, mux_video, probe_duration_seconds
 from video_models import VideoAnalyzeResponse, VideoRenderRequest, VideoRenderResponse
 from video_translate import NllbTranslator
-from voicebox_catalog import voicebox_voices
-from voicebox_runtime import generate_voicebox_audio, parse_voicebox_voice_id
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -55,6 +59,8 @@ CUSTOM_VOICE_PRESETS = {
         "default_path": VOICE_DIR / "adam.wav",
     },
 }
+TIMELINE_CLIP_CACHE: dict[str, tuple[np.ndarray, int]] = {}
+TIMELINE_CLIP_CACHE_LIMIT = 128
 
 tts: Any = None
 loaded_at: Optional[float] = None
@@ -79,11 +85,12 @@ def _patch_broken_perth_watermarker() -> None:
 
 
 class TTSRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=5000)
+    text: str = Field(min_length=1, max_length=120000)
     voice_id: Optional[str] = None
     device: str = "auto"
     batch_size: int = Field(default=32, ge=1, le=32)
-    max_chars_per_chunk: int = Field(default=256, ge=64, le=1000)
+    max_chars_per_chunk: int = Field(default=800, ge=80, le=5000)
+    crossfade_ms: int = Field(default=50, ge=0, le=500)
     temperature: float = Field(default=0.8, ge=0.1, le=2.0)
     top_k: int = Field(default=25, ge=1, le=200)
     top_p: float = Field(default=0.95, ge=0.05, le=1.0)
@@ -98,11 +105,13 @@ class SpeakerConfig(BaseModel):
 
 
 class ConversationRequest(BaseModel):
-    script: str = Field(min_length=1, max_length=10000)
+    script: str = Field(min_length=1, max_length=80000)
     speakers: list[SpeakerConfig] = Field(default_factory=list)
     device: str = "auto"
     batch_size: int = Field(default=32, ge=1, le=32)
-    max_chars_per_chunk: int = Field(default=256, ge=64, le=1000)
+    max_chars_per_chunk: int = Field(default=800, ge=80, le=5000)
+    crossfade_ms: int = Field(default=50, ge=0, le=500)
+    turn_silence_seconds: float = Field(default=0.35, ge=0.0, le=5.0)
     temperature: float = Field(default=0.8, ge=0.1, le=2.0)
     top_k: int = Field(default=25, ge=1, le=200)
     top_p: float = Field(default=0.95, ge=0.05, le=1.0)
@@ -115,6 +124,26 @@ class EffectsApplyRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
     effects_preset: Optional[str] = None
     effects_chain: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class TimelineClipRequest(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+    start: float = Field(ge=0)
+    text: str = Field(default="", max_length=120000)
+    voice_id: Optional[str] = None
+    effects_chain: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class TimelineRenderRequest(BaseModel):
+    clips: list[TimelineClipRequest] = Field(min_length=1)
+    device: str = "auto"
+    batch_size: int = Field(default=32, ge=1, le=32)
+    max_chars_per_chunk: int = Field(default=800, ge=80, le=5000)
+    crossfade_ms: int = Field(default=50, ge=0, le=500)
+    temperature: float = Field(default=0.8, ge=0.1, le=2.0)
+    top_k: int = Field(default=25, ge=1, le=200)
+    top_p: float = Field(default=0.95, ge=0.05, le=1.0)
+    repetition_penalty: float = Field(default=1.2, ge=0.5, le=3.0)
 
 
 def normalize_voices(raw_voices):
@@ -176,6 +205,26 @@ def parse_conversation_script(script: str):
         if speaker and text:
             lines.append({"speaker": speaker, "text": text})
     return lines
+
+
+def parse_podcast_timeline(script: str):
+    return parse_podcast_script(script)
+
+
+def speaker_key(value: str) -> str:
+    return re.sub(r"\s+", " ", (value or "").strip()).casefold()
+
+
+def build_speaker_voice_map(speakers: list[SpeakerConfig]) -> dict[str, str]:
+    return {
+        speaker_key(item.speaker): item.voice_id
+        for item in speakers
+        if item.speaker.strip() and item.voice_id
+    }
+
+
+def voice_for_speaker(speaker: str, voice_map: dict[str, str], default_voice: Optional[str]) -> Optional[str]:
+    return voice_map.get(speaker_key(speaker), default_voice)
 
 
 def parse_style_segments(text: str):
@@ -263,7 +312,7 @@ def voices():
         {**voice, "group": "Local custom", "runtime_ready": True}
         for voice in available_custom_voices()
     ]
-    return {"voices": vieneu_voices + custom_voices + voicebox_voices()}
+    return {"voices": vieneu_voices + custom_voices}
 
 
 @app.get("/emotion-tags")
@@ -301,6 +350,19 @@ def preview_effects_for_file(req: EffectsApplyRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/timeline/render")
+def render_timeline(req: TimelineRenderRequest):
+    started_at = time.time()
+    try:
+        with inference_lock:
+            engine = get_tts(req.device)
+            return _render_timeline_audio(engine, req, "timeline", started_at)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
 def _process_effects_file(req: EffectsApplyRequest, filename_seed: str):
     source_path = OUTPUT_DIR / req.filename
     if not source_path.exists() or source_path.suffix.lower() != ".wav":
@@ -330,13 +392,13 @@ def _params(source):
 
 
 def _generate_chunks(engine, text: str, *, voice_id: Optional[str], ref_audio: Optional[str], params: dict,
-                     max_chars_per_chunk: int, batch_size: int):
+                     max_chars_per_chunk: int, batch_size: int, crossfade_ms: int = 50):
     preset_voice_id, resolved_ref_audio = resolve_voice_reference(voice_id, ref_audio)
     style_segments = parse_style_segments(text)
     wavs = []
     chunks_count = 0
     for segment in style_segments:
-        chunks = split_text_into_chunks(segment["text"], max_chars=max_chars_per_chunk) or [segment["text"]]
+        chunks = split_text_into_natural_chunks(segment["text"], max_chars=max_chars_per_chunk) or [segment["text"]]
         chunks_count += len(chunks)
         for i in range(0, len(chunks), max(1, batch_size)):
             group = chunks[i:i + max(1, batch_size)]
@@ -350,7 +412,11 @@ def _generate_chunks(engine, text: str, *, voice_id: Optional[str], ref_audio: O
                 wavs.append(engine.infer(chunk, **kwargs))
     if len(wavs) == 1:
         return wavs[0], chunks_count
-    return join_audio_chunks(wavs, sr=getattr(engine, "sample_rate", 48000), silence_p=0.15), chunks_count
+    return concatenate_longform_chunks(
+        wavs,
+        sample_rate=getattr(engine, "sample_rate", 48000),
+        crossfade_ms=crossfade_ms,
+    ), chunks_count
 
 
 def _save_result(engine, audio, filename_seed: str, started_at: float, chunks_count: int):
@@ -371,49 +437,6 @@ def _save_result(engine, audio, filename_seed: str, started_at: float, chunks_co
     }
 
 
-def _save_audio_result(audio, sample_rate: int, filename_seed: str, started_at: float, chunks_count: int):
-    filename = make_output_filename(filename_seed)
-    output_path = OUTPUT_DIR / filename
-    sf.write(str(output_path), audio, sample_rate)
-    info = sf.info(str(output_path))
-    elapsed = time.time() - started_at
-    duration = info.frames / info.samplerate
-    return {
-        "audio_url": f"/audio/{filename}",
-        "filename": filename,
-        "sample_rate": info.samplerate,
-        "duration_seconds": round(duration, 3),
-        "elapsed_seconds": round(elapsed, 3),
-        "realtime_factor": round(duration / elapsed, 3) if elapsed > 0 else None,
-        "chunks_count": chunks_count,
-    }
-
-
-def _generate_voicebox_sync(text: str, *, voice_id: str, ref_audio: Optional[str] = None, language: str = "en"):
-    return asyncio.run(
-        generate_voicebox_audio(
-            text,
-            voice_id=voice_id,
-            ref_audio=ref_audio,
-            language=language,
-        )
-    )
-
-
-def _resample_audio(audio, source_rate: int, target_rate: int):
-    if source_rate == target_rate:
-        return audio
-    import numpy as np
-
-    source = np.asarray(audio, dtype=np.float32)
-    if len(source) == 0:
-        return source
-    target_len = max(1, int(round(len(source) * target_rate / source_rate)))
-    source_positions = np.linspace(0.0, 1.0, num=len(source), dtype=np.float32)
-    target_positions = np.linspace(0.0, 1.0, num=target_len, dtype=np.float32)
-    return np.interp(target_positions, source_positions, source).astype(np.float32)
-
-
 def _effects_chain(source) -> list[dict[str, Any]]:
     chain = list(getattr(source, "effects_chain", None) or [])
     if chain:
@@ -431,10 +454,95 @@ def _apply_requested_effects(audio, sample_rate: int, source):
     return apply_effects(audio, sample_rate, chain)
 
 
+def _mix_positioned_clips(clips: list[tuple[float, np.ndarray]], sample_rate: int) -> np.ndarray:
+    if not clips:
+        return np.array([], dtype=np.float32)
+    end_sample = 0
+    normalized = []
+    for start_seconds, audio in clips:
+        clip_audio = np.asarray(audio, dtype=np.float32).squeeze()
+        if clip_audio.size == 0:
+            continue
+        start_sample = max(0, int(round(start_seconds * sample_rate)))
+        end_sample = max(end_sample, start_sample + len(clip_audio))
+        normalized.append((start_sample, clip_audio))
+    mixed = np.zeros(end_sample, dtype=np.float32)
+    for start_sample, clip_audio in normalized:
+        mixed[start_sample : start_sample + len(clip_audio)] += clip_audio
+    return np.clip(mixed, -1.0, 1.0).astype(np.float32)
+
+
+def _timeline_clip_cache_key(clip: TimelineClipRequest, req: TimelineRenderRequest, clean_text: str) -> str:
+    payload = {
+        "text": clean_text,
+        "voice_id": clip.voice_id,
+        "effects_chain": clip.effects_chain,
+        "batch_size": req.batch_size,
+        "max_chars_per_chunk": req.max_chars_per_chunk,
+        "crossfade_ms": req.crossfade_ms,
+        "temperature": req.temperature,
+        "top_k": req.top_k,
+        "top_p": req.top_p,
+        "repetition_penalty": req.repetition_penalty,
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _remember_timeline_clip(cache_key: str, audio: np.ndarray, chunks_count: int) -> None:
+    TIMELINE_CLIP_CACHE[cache_key] = (np.asarray(audio, dtype=np.float32).copy(), chunks_count)
+    while len(TIMELINE_CLIP_CACHE) > TIMELINE_CLIP_CACHE_LIMIT:
+        TIMELINE_CLIP_CACHE.pop(next(iter(TIMELINE_CLIP_CACHE)))
+
+
+def _render_timeline_audio(engine, req: TimelineRenderRequest, filename_seed: str, started_at: float):
+    sample_rate = getattr(engine, "sample_rate", 48000)
+    positioned_clips: list[tuple[float, np.ndarray]] = []
+    chunks_total = 0
+    rendered_count = 0
+    cache_hits = 0
+    for clip in req.clips:
+        text = clip.text.strip()
+        if not text:
+            continue
+        clean_text, _warnings = _prepare_text_for_tts(text, req)
+        if clip.effects_chain:
+            error = validate_effects_chain(clip.effects_chain)
+            if error:
+                raise ValueError(error)
+        cache_key = _timeline_clip_cache_key(clip, req, clean_text)
+        cached = TIMELINE_CLIP_CACHE.get(cache_key)
+        if cached is not None:
+            audio, chunks_count = cached
+            audio = np.asarray(audio, dtype=np.float32).copy()
+            cache_hits += 1
+        else:
+            audio, chunks_count = _generate_chunks(
+                engine,
+                clean_text,
+                voice_id=clip.voice_id,
+                ref_audio=None,
+                params=_params(req),
+                max_chars_per_chunk=req.max_chars_per_chunk,
+                batch_size=req.batch_size,
+                crossfade_ms=req.crossfade_ms,
+            )
+            if clip.effects_chain:
+                audio = apply_effects(audio, sample_rate, clip.effects_chain)
+            _remember_timeline_clip(cache_key, audio, chunks_count)
+        positioned_clips.append((clip.start, audio))
+        chunks_total += chunks_count
+        rendered_count += 1
+    if not positioned_clips:
+        raise ValueError("Timeline must contain at least one clip with text")
+    mixed = _mix_positioned_clips(positioned_clips, sample_rate)
+    result = _save_result(engine, mixed, filename_seed, started_at, chunks_total)
+    result["clips_count"] = rendered_count
+    result["cache_hits"] = cache_hits
+    return result
+
+
 def _prepare_text_for_tts(text: str, source) -> tuple[str, list[str]]:
-    parsed_voice = parse_voicebox_voice_id(getattr(source, "voice_id", None))
-    if parsed_voice and parsed_voice["engine"] == "chatterbox_turbo":
-        return text, []
     clean_text, warnings = strip_unsupported_tags(text)
     return clean_text, warnings
 
@@ -452,28 +560,19 @@ def synthesize(req: TTSRequest):
     try:
         with inference_lock:
             clean_text, warnings = _prepare_text_for_tts(req.text, req)
-            if parse_voicebox_voice_id(req.voice_id):
-                audio, sample_rate = _generate_voicebox_sync(
-                    clean_text,
-                    voice_id=req.voice_id,
-                    ref_audio=None,
-                    language="en",
-                )
-                audio = _apply_requested_effects(audio, sample_rate, req)
-                result = _save_audio_result(audio, sample_rate, req.voice_id or "voicebox", started_at, 1)
-            else:
-                engine = get_tts(req.device)
-                audio, chunks_count = _generate_chunks(
-                    engine,
-                    clean_text,
-                    voice_id=req.voice_id,
-                    ref_audio=None,
-                    params=_params(req),
-                    max_chars_per_chunk=req.max_chars_per_chunk,
-                    batch_size=req.batch_size,
-                )
-                audio = _apply_requested_effects(audio, getattr(engine, "sample_rate", 48000), req)
-                result = _save_result(engine, audio, req.voice_id or "preset", started_at, chunks_count)
+            engine = get_tts(req.device)
+            audio, chunks_count = _generate_chunks(
+                engine,
+                clean_text,
+                voice_id=req.voice_id,
+                ref_audio=None,
+                params=_params(req),
+                max_chars_per_chunk=req.max_chars_per_chunk,
+                batch_size=req.batch_size,
+                crossfade_ms=req.crossfade_ms,
+            )
+            audio = _apply_requested_effects(audio, getattr(engine, "sample_rate", 48000), req)
+            result = _save_result(engine, audio, req.voice_id or "preset", started_at, chunks_count)
             result["input_text"] = req.text
             result["spoken_text"] = clean_text
             result["warnings"] = warnings
@@ -489,7 +588,8 @@ def synthesize_form(
     mode: str = Form("preset"),
     device: str = Form("auto"),
     batch_size: int = Form(32),
-    max_chars_per_chunk: int = Form(256),
+    max_chars_per_chunk: int = Form(800),
+    crossfade_ms: int = Form(50),
     temperature: float = Form(0.8),
     top_k: int = Form(25),
     top_p: float = Form(0.95),
@@ -508,6 +608,7 @@ def synthesize_form(
         device=device,
         batch_size=batch_size,
         max_chars_per_chunk=max_chars_per_chunk,
+        crossfade_ms=crossfade_ms,
         temperature=temperature,
         top_k=top_k,
         top_p=top_p,
@@ -531,28 +632,19 @@ def synthesize_form(
                 voice_for_preset = req.voice_id
                 clone_path = None
             clean_text, warnings = _prepare_text_for_tts(req.text, req)
-            if parse_voicebox_voice_id(req.voice_id):
-                audio, sample_rate = _generate_voicebox_sync(
-                    clean_text,
-                    voice_id=req.voice_id,
-                    ref_audio=clone_path,
-                    language="en",
-                )
-                audio = _apply_requested_effects(audio, sample_rate, req)
-                result = _save_audio_result(audio, sample_rate, mode, started_at, 1)
-            else:
-                engine = get_tts(req.device)
-                audio, chunks_count = _generate_chunks(
-                    engine,
-                    clean_text,
-                    voice_id=voice_for_preset,
-                    ref_audio=clone_path,
-                    params=_params(req),
-                    max_chars_per_chunk=req.max_chars_per_chunk,
-                    batch_size=req.batch_size,
-                )
-                audio = _apply_requested_effects(audio, getattr(engine, "sample_rate", 48000), req)
-                result = _save_result(engine, audio, mode, started_at, chunks_count)
+            engine = get_tts(req.device)
+            audio, chunks_count = _generate_chunks(
+                engine,
+                clean_text,
+                voice_id=voice_for_preset,
+                ref_audio=clone_path,
+                params=_params(req),
+                max_chars_per_chunk=req.max_chars_per_chunk,
+                batch_size=req.batch_size,
+                crossfade_ms=req.crossfade_ms,
+            )
+            audio = _apply_requested_effects(audio, getattr(engine, "sample_rate", 48000), req)
+            result = _save_result(engine, audio, mode, started_at, chunks_count)
             result["input_text"] = req.text
             result["spoken_text"] = clean_text
             result["warnings"] = warnings
@@ -569,10 +661,11 @@ def synthesize_form(
 @app.post("/conversation")
 def synthesize_conversation(req: ConversationRequest):
     started_at = time.time()
-    lines = parse_conversation_script(req.script)
-    if not lines:
+    timeline = parse_podcast_timeline(req.script)
+    speech_items = [item for item in timeline if item["type"] == "speech"]
+    if not speech_items:
         raise HTTPException(status_code=400, detail="Conversation script must contain lines like 'Speaker: text'")
-    voice_map = {item.speaker.strip(): item.voice_id for item in req.speakers if item.speaker.strip()}
+    voice_map = build_speaker_voice_map(req.speakers)
     default_voice = req.speakers[0].voice_id if req.speakers else None
     try:
         with inference_lock:
@@ -580,34 +673,45 @@ def synthesize_conversation(req: ConversationRequest):
             wavs = []
             chunks_total = 0
             target_sample_rate = getattr(engine, "sample_rate", 48000)
-            for line in lines:
-                voice_id = voice_map.get(line["speaker"], default_voice)
-                clean_text, _warnings = _prepare_text_for_tts(line["text"], req)
-                if parse_voicebox_voice_id(voice_id):
-                    audio, sample_rate = _generate_voicebox_sync(
-                        clean_text,
-                        voice_id=voice_id,
-                        ref_audio=None,
-                        language="en",
-                    )
-                    audio = _resample_audio(audio, sample_rate, target_sample_rate)
-                    chunks_count = 1
-                else:
-                    audio, chunks_count = _generate_chunks(
-                        engine,
-                        clean_text,
-                        voice_id=voice_id,
-                        ref_audio=None,
-                        params=_params(req),
-                        max_chars_per_chunk=req.max_chars_per_chunk,
-                        batch_size=req.batch_size,
-                    )
+            for item in timeline:
+                if item["type"] == "pause":
+                    pause = np.zeros(int(target_sample_rate * item["seconds"]), dtype=np.float32)
+                    wavs.append(pause)
+                    continue
+                voice_id = voice_for_speaker(item["speaker"], voice_map, default_voice)
+                clean_text, _warnings = _prepare_text_for_tts(item["text"], req)
+                audio, chunks_count = _generate_chunks(
+                    engine,
+                    clean_text,
+                    voice_id=voice_id,
+                    ref_audio=None,
+                    params=_params(req),
+                    max_chars_per_chunk=req.max_chars_per_chunk,
+                    batch_size=req.batch_size,
+                    crossfade_ms=req.crossfade_ms,
+                )
+                cache_clip = TimelineClipRequest(
+                    id=f"{item['speaker']}-{chunks_total}",
+                    start=0.0,
+                    text=item["text"],
+                    voice_id=voice_id,
+                    effects_chain=[],
+                )
+                _remember_timeline_clip(
+                    _timeline_clip_cache_key(cache_clip, req, clean_text),
+                    audio,
+                    chunks_count,
+                )
                 chunks_total += chunks_count
                 wavs.append(audio)
-            joined = join_audio_chunks(wavs, sr=target_sample_rate, silence_p=0.25)
+                if req.turn_silence_seconds > 0:
+                    wavs.append(np.zeros(int(target_sample_rate * req.turn_silence_seconds), dtype=np.float32))
+            joined = join_audio_chunks(wavs, sr=target_sample_rate, silence_p=0.0)
             joined = _apply_requested_effects(joined, target_sample_rate, req)
             result = _save_result(engine, joined, "conversation", started_at, chunks_total)
-            result["turns_count"] = len(lines)
+            result["turns_count"] = len(speech_items)
+            result["pauses_count"] = len([item for item in timeline if item["type"] == "pause"])
+            result["timeline_items_count"] = len(timeline)
             return result
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -673,6 +777,7 @@ def render_video(req: VideoRenderRequest):
                     params=params,
                     max_chars_per_chunk=req.max_chars_per_chunk,
                     batch_size=req.batch_size,
+                    crossfade_ms=req.crossfade_ms,
                 )
                 audio_by_segment[segment.id] = audio
 

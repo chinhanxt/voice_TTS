@@ -71,7 +71,14 @@ class ServerHelperTests(unittest.TestCase):
         self.assertEqual(req.top_p, 0.95)
         self.assertEqual(req.device, "auto")
         self.assertEqual(req.batch_size, 32)
-        self.assertEqual(req.max_chars_per_chunk, 256)
+        self.assertEqual(req.max_chars_per_chunk, 800)
+
+    def test_tts_request_accepts_very_long_text(self):
+        from server import TTSRequest
+
+        req = TTSRequest(text="Xin chào. " * 8000)
+
+        self.assertGreater(len(req.text), 50000)
 
     def test_normalize_device_accepts_known_values(self):
         from server import normalize_device
@@ -95,6 +102,25 @@ class ServerHelperTests(unittest.TestCase):
                 {"speaker": "Minh", "text": "Chào Lan"},
             ],
         )
+
+    def test_parse_podcast_timeline_extracts_pause_and_speech(self):
+        from server import parse_podcast_timeline
+
+        items = parse_podcast_timeline("Lan: Xin chào\n[pause:1.25]\nMinh: Chào Lan")
+
+        self.assertEqual(items[1], {"type": "pause", "seconds": 1.25})
+        self.assertEqual(items[2]["speaker"], "Minh")
+
+    def test_conversation_voice_map_ignores_speaker_case_and_spacing(self):
+        from server import SpeakerConfig, build_speaker_voice_map, voice_for_speaker
+
+        voice_map = build_speaker_voice_map([
+            SpeakerConfig(speaker="Lan", voice_id="voice-a"),
+            SpeakerConfig(speaker="Minh", voice_id="voice-b"),
+        ])
+
+        self.assertEqual(voice_for_speaker(" lan ", voice_map, "fallback"), "voice-a")
+        self.assertEqual(voice_for_speaker("MINH", voice_map, "fallback"), "voice-b")
 
     def test_parse_style_segments_uses_line_style_tags(self):
         from server import parse_style_segments

@@ -32,7 +32,8 @@ class VideoRenderRequest(BaseModel):
     voice_id: Optional[str] = None
     device: str = "auto"
     batch_size: int = Field(default=32, ge=1, le=32)
-    max_chars_per_chunk: int = Field(default=256, ge=64, le=1000)
+    max_chars_per_chunk: int = Field(default=800, ge=80, le=5000)
+    crossfade_ms: int = Field(default=50, ge=0, le=500)
     temperature: float = Field(default=0.8, ge=0.1, le=2.0)
     top_k: int = Field(default=25, ge=1, le=200)
     top_p: float = Field(default=0.95, ge=0.05, le=1.0)

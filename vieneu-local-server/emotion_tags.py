@@ -16,16 +16,7 @@ SUPPORTED_STYLE_TAGS = {
     },
 }
 
-FUTURE_EMOTION_TAGS = {
-    "[laugh]": "Cười",
-    "[chuckle]": "Cười khẽ",
-    "[gasp]": "Giật mình",
-    "[cough]": "Ho",
-    "[sigh]": "Thở dài",
-    "[groan]": "Rên nhẹ",
-    "[sniff]": "Khịt mũi",
-    "[shush]": "Suỵt",
-    "[clear throat]": "Hắng giọng",
+SUPPORTED_INLINE_TAGS = {
     "[cười]": "Cười",
     "[thở dài]": "Thở dài",
     "[hắng giọng]": "Hắng giọng",
@@ -38,14 +29,16 @@ BRACKET_TAG_RE = re.compile(r"\[[^\]]+\]")
 def catalog():
     items = []
     for tag, meta in SUPPORTED_STYLE_TAGS.items():
+        if tag == "[natural]":
+            continue
         items.append({"tag": tag, **meta})
-    for tag, label in FUTURE_EMOTION_TAGS.items():
+    for tag, label in SUPPORTED_INLINE_TAGS.items():
         items.append(
             {
                 "tag": tag,
                 "label": label,
                 "emotion": None,
-                "supported": False,
+                "supported": True,
                 "type": "effect",
             }
         )
@@ -90,9 +83,6 @@ def strip_unsupported_tags(text: str):
         normalized = tag.lower()
         if normalized in SUPPORTED_STYLE_TAGS:
             return tag
-        if normalized in FUTURE_EMOTION_TAGS:
-            warnings.append(f"Tag {tag} chưa được VieNeu hỗ trợ nên đã bỏ qua.")
-            return ""
         return tag
 
     cleaned = BRACKET_TAG_RE.sub(replace, text)
