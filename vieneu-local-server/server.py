@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -10,6 +11,8 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
+
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import soundfile as sf
 import numpy as np
@@ -32,6 +35,7 @@ from emotion_tags import strip_unsupported_tags
 from longform import (
     concatenate_audio_chunks as concatenate_longform_chunks,
     parse_podcast_script,
+    split_text_by_pause_markers,
     split_text_into_natural_chunks,
 )
 from vieneu import Vieneu
@@ -50,8 +54,18 @@ OUTPUT_DIR = BASE_DIR / "outputs"
 VOICE_DIR = BASE_DIR / "voices"
 OUTPUT_DIR.mkdir(exist_ok=True)
 VIDEO_JOB_STORE = JobStore(OUTPUT_DIR / "jobs")
-ASR_PROVIDER = FasterWhisperAsrProvider(model_size=os.getenv("VIENEU_ASR_MODEL", "small"))
-TRANSLATOR = NllbTranslator()
+logger = logging.getLogger("uvicorn.error")
+ASR_PROVIDER = FasterWhisperAsrProvider(
+    model_size=os.getenv("VIENEU_ASR_MODEL", "tiny"),
+    device=os.getenv("VIENEU_ASR_DEVICE", "auto"),
+    compute_type=os.getenv("VIENEU_ASR_COMPUTE", "auto"),
+    beam_size=int(os.getenv("VIENEU_ASR_BEAM_SIZE", "1")),
+)
+TRANSLATOR = NllbTranslator(
+    device=os.getenv("VIENEU_TRANSLATE_DEVICE", "auto"),
+    batch_size=int(os.getenv("VIENEU_TRANSLATE_BATCH_SIZE", "16")),
+    max_new_tokens=int(os.getenv("VIENEU_TRANSLATE_MAX_NEW_TOKENS", "160")),
+)
 CUSTOM_VOICE_PRESETS = {
     "custom:adam": {
         "name": "Adam",
@@ -237,34 +251,120 @@ def make_output_filename(seed: str = "") -> str:
     return f"tts_{int(time.time())}_{uuid.uuid4().hex[:8]}{suffix}.wav"
 
 
-def _assert_gpu_available():
+def _accelerator_status() -> dict[str, Any]:
     try:
         import torch
-
-        if not torch.cuda.is_available():
-            raise RuntimeError("GPU mode was requested, but torch.cuda.is_available() is False")
     except ImportError as exc:
-        raise RuntimeError("GPU mode requires PyTorch with CUDA installed") from exc
+        return {
+            "available": False,
+            "device": None,
+            "reason": "GPU mode requires PyTorch with CUDA, XPU, or MPS installed",
+            "error": exc,
+        }
+
+    checks = [
+        ("cuda", lambda: hasattr(torch, "cuda") and torch.cuda.is_available()),
+        ("xpu", lambda: hasattr(torch, "xpu") and torch.xpu.is_available()),
+        (
+            "mps",
+            lambda: (
+                hasattr(torch, "backends")
+                and hasattr(torch.backends, "mps")
+                and torch.backends.mps.is_available()
+            ),
+        ),
+    ]
+    errors = []
+    for device, is_available in checks:
+        try:
+            if is_available():
+                return {
+                    "available": True,
+                    "device": device,
+                    "reason": None,
+                    "error": None,
+                }
+        except Exception as exc:
+            errors.append(f"{device}: {exc}")
+    reason = "GPU mode was requested, but no CUDA, XPU, or MPS accelerator is available"
+    if errors:
+        reason = f"{reason} ({'; '.join(errors)})"
+    return {
+        "available": False,
+        "device": None,
+        "reason": reason,
+        "error": None,
+    }
+
+
+def _assert_gpu_available() -> str:
+    status = _accelerator_status()
+    if status["available"]:
+        return str(status["device"])
+    error = status.get("error")
+    if error is not None:
+        raise RuntimeError(status["reason"]) from error
+    raise RuntimeError(status["reason"])
+
+
+def _configure_torch_performance(device: str) -> None:
+    if device != "cuda":
+        return
+    try:
+        import torch
+    except Exception:
+        return
+    try:
+        torch.set_float32_matmul_precision("high")
+    except Exception:
+        pass
+    cuda_backend = getattr(getattr(torch, "backends", None), "cuda", None)
+    matmul_backend = getattr(cuda_backend, "matmul", None)
+    if matmul_backend is not None:
+        try:
+            matmul_backend.allow_tf32 = True
+        except Exception:
+            pass
+    cudnn_backend = getattr(getattr(torch, "backends", None), "cudnn", None)
+    if cudnn_backend is not None:
+        for attr, value in (("allow_tf32", True), ("benchmark", True)):
+            try:
+                setattr(cudnn_backend, attr, value)
+            except Exception:
+                pass
 
 
 def _device_for_vieneu(device: str) -> str:
     if device == "cpu":
         return "cpu"
     if device == "gpu":
-        _assert_gpu_available()
+        return _assert_gpu_available()
     return "auto"
+
+
+def gpu_status() -> dict[str, Any]:
+    status = _accelerator_status()
+    return {
+        "available": status["available"],
+        "device": status["device"],
+        "reason": status["reason"],
+    }
 
 
 def get_tts(device: str = "auto"):
     global tts, loaded_at, active_device
     device = normalize_device(device)
     if tts is None or active_device != device:
-        if tts is not None and hasattr(tts, "close"):
-            tts.close()
+        vieneu_device = _device_for_vieneu(device)
+        _configure_torch_performance(vieneu_device)
         _patch_broken_perth_watermarker()
-        tts = Vieneu(mode="v3turbo", device=_device_for_vieneu(device))
+        next_tts = Vieneu(mode="v3turbo", device=vieneu_device)
+        old_tts = tts
+        tts = next_tts
         loaded_at = time.time()
         active_device = device
+        if old_tts is not None and hasattr(old_tts, "close"):
+            old_tts.close()
     return tts
 
 
@@ -289,11 +389,14 @@ app.add_middleware(
 def health():
     engine = getattr(getattr(tts, "engine", None), "__class__", None)
     engine_device = getattr(getattr(tts, "engine", None), "device", None)
+    gpu = gpu_status()
     return {
         "ok": True,
         "model": "VieNeu-TTS-v3-Turbo",
         "active_device": active_device,
         "engine_device": str(engine_device) if engine_device is not None else None,
+        "gpu_available": gpu["available"],
+        "gpu_unavailable_reason": gpu["reason"],
         "model_loaded": tts is not None,
         "tts_class": type(tts).__name__ if tts is not None else None,
         "engine": engine.__name__ if engine else None,
@@ -388,35 +491,93 @@ def _params(source):
         "top_k": source.top_k,
         "top_p": source.top_p,
         "repetition_penalty": source.repetition_penalty,
+        "use_cudagraph": False,
     }
+
+
+def _infer_chunk_group(engine, chunks: list[str], kwargs: dict[str, Any], batch_size: int) -> list[np.ndarray]:
+    if not chunks:
+        return []
+    kwargs = dict(kwargs)
+    if getattr(engine, "backend", None) == "pytorch":
+        kwargs.setdefault("repetition_penalty", 1.2)
+        kwargs.setdefault("use_cudagraph", False)
+    if not hasattr(engine, "infer_batch"):
+        return [engine.infer(chunk, **kwargs) for chunk in chunks]
+    results = engine.infer_batch(
+        chunks,
+        max_batch_size=max(1, batch_size),
+        apply_watermark=True,
+        **kwargs,
+    )
+    if results is None or len(results) != len(chunks):
+        raise RuntimeError("Batch inference returned an unexpected number of audio chunks")
+    return list(results)
+
+
+def _generate_texts_for_voice(engine, texts: list[str], *, voice_id: Optional[str], ref_audio: Optional[str],
+                              params: dict, max_chars_per_chunk: int, batch_size: int,
+                              crossfade_ms: int = 50):
+    preset_voice_id, resolved_ref_audio = resolve_voice_reference(voice_id, ref_audio)
+    sample_rate = getattr(engine, "sample_rate", 48000)
+    per_text_wavs: list[list[Optional[np.ndarray]]] = [[] for _ in texts]
+    per_text_counts = [0 for _ in texts]
+    pending: dict[str, list[tuple[int, int, str]]] = {}
+
+    for text_index, text in enumerate(texts):
+        for segment in parse_style_segments(text):
+            for item in split_text_by_pause_markers(segment["text"]):
+                if item["type"] == "pause":
+                    silence = np.zeros(int(sample_rate * item["seconds"]), dtype=np.float32)
+                    per_text_wavs[text_index].append(silence)
+                    continue
+                chunks = split_text_into_natural_chunks(item["text"], max_chars=max_chars_per_chunk) or [item["text"]]
+                for chunk in chunks:
+                    chunk_index = len(per_text_wavs[text_index])
+                    per_text_counts[text_index] += 1
+                    per_text_wavs[text_index].append(None)
+                    pending.setdefault(segment["emotion"], []).append((text_index, chunk_index, chunk))
+
+    for emotion, entries in pending.items():
+        kwargs = dict(params)
+        kwargs["emotion"] = emotion
+        if resolved_ref_audio:
+            kwargs["ref_audio"] = resolved_ref_audio
+        elif preset_voice_id:
+            kwargs["voice"] = preset_voice_id
+        for i in range(0, len(entries), max(1, batch_size)):
+            group = entries[i : i + max(1, batch_size)]
+            wavs = _infer_chunk_group(engine, [chunk for _text_index, _chunk_index, chunk in group], kwargs, batch_size)
+            for (text_index, chunk_index, _chunk), wav in zip(group, wavs):
+                per_text_wavs[text_index][chunk_index] = wav
+
+    results = []
+    for wavs in per_text_wavs:
+        complete_wavs = [wav for wav in wavs if wav is not None]
+        if len(complete_wavs) == 1:
+            results.append(complete_wavs[0])
+        else:
+            results.append(concatenate_longform_chunks(
+                complete_wavs,
+                sample_rate=sample_rate,
+                crossfade_ms=crossfade_ms,
+            ))
+    return results, per_text_counts
 
 
 def _generate_chunks(engine, text: str, *, voice_id: Optional[str], ref_audio: Optional[str], params: dict,
                      max_chars_per_chunk: int, batch_size: int, crossfade_ms: int = 50):
-    preset_voice_id, resolved_ref_audio = resolve_voice_reference(voice_id, ref_audio)
-    style_segments = parse_style_segments(text)
-    wavs = []
-    chunks_count = 0
-    for segment in style_segments:
-        chunks = split_text_into_natural_chunks(segment["text"], max_chars=max_chars_per_chunk) or [segment["text"]]
-        chunks_count += len(chunks)
-        for i in range(0, len(chunks), max(1, batch_size)):
-            group = chunks[i:i + max(1, batch_size)]
-            for chunk in group:
-                kwargs = dict(params)
-                kwargs["emotion"] = segment["emotion"]
-                if resolved_ref_audio:
-                    kwargs["ref_audio"] = resolved_ref_audio
-                elif preset_voice_id:
-                    kwargs["voice"] = preset_voice_id
-                wavs.append(engine.infer(chunk, **kwargs))
-    if len(wavs) == 1:
-        return wavs[0], chunks_count
-    return concatenate_longform_chunks(
-        wavs,
-        sample_rate=getattr(engine, "sample_rate", 48000),
+    audios, counts = _generate_texts_for_voice(
+        engine,
+        [text],
+        voice_id=voice_id,
+        ref_audio=ref_audio,
+        params=params,
+        max_chars_per_chunk=max_chars_per_chunk,
+        batch_size=batch_size,
         crossfade_ms=crossfade_ms,
-    ), chunks_count
+    )
+    return audios[0], counts[0]
 
 
 def _save_result(engine, audio, filename_seed: str, started_at: float, chunks_count: int):
@@ -670,19 +831,26 @@ def synthesize_conversation(req: ConversationRequest):
     try:
         with inference_lock:
             engine = get_tts(req.device)
-            wavs = []
+            wavs: list[np.ndarray] = []
             chunks_total = 0
             target_sample_rate = getattr(engine, "sample_rate", 48000)
-            for item in timeline:
-                if item["type"] == "pause":
-                    pause = np.zeros(int(target_sample_rate * item["seconds"]), dtype=np.float32)
-                    wavs.append(pause)
+            speech_jobs = []
+            generated_by_timeline_index: dict[int, tuple[np.ndarray, int, str, Optional[str]]] = {}
+            for timeline_index, item in enumerate(timeline):
+                if item["type"] != "speech":
                     continue
                 voice_id = voice_for_speaker(item["speaker"], voice_map, default_voice)
                 clean_text, _warnings = _prepare_text_for_tts(item["text"], req)
-                audio, chunks_count = _generate_chunks(
+                speech_jobs.append((timeline_index, item, voice_id, clean_text))
+
+            jobs_by_voice: dict[Optional[str], list[tuple[int, dict[str, Any], str]]] = {}
+            for timeline_index, item, voice_id, clean_text in speech_jobs:
+                jobs_by_voice.setdefault(voice_id, []).append((timeline_index, item, clean_text))
+
+            for voice_id, jobs in jobs_by_voice.items():
+                audios, counts = _generate_texts_for_voice(
                     engine,
-                    clean_text,
+                    [clean_text for _timeline_index, _item, clean_text in jobs],
                     voice_id=voice_id,
                     ref_audio=None,
                     params=_params(req),
@@ -690,6 +858,15 @@ def synthesize_conversation(req: ConversationRequest):
                     batch_size=req.batch_size,
                     crossfade_ms=req.crossfade_ms,
                 )
+                for (timeline_index, item, clean_text), audio, chunks_count in zip(jobs, audios, counts):
+                    generated_by_timeline_index[timeline_index] = (audio, chunks_count, clean_text, voice_id)
+
+            for timeline_index, item in enumerate(timeline):
+                if item["type"] == "pause":
+                    pause = np.zeros(int(target_sample_rate * item["seconds"]), dtype=np.float32)
+                    wavs.append(pause)
+                    continue
+                audio, chunks_count, clean_text, voice_id = generated_by_timeline_index[timeline_index]
                 cache_clip = TimelineClipRequest(
                     id=f"{item['speaker']}-{chunks_total}",
                     start=0.0,
@@ -719,32 +896,61 @@ def synthesize_conversation(req: ConversationRequest):
 
 @app.post("/video/analyze", response_model=VideoAnalyzeResponse)
 def analyze_video(video: UploadFile = File(...)):
+    started_at = time.time()
+    timings: dict[str, float] = {}
     job = VIDEO_JOB_STORE.create_job()
     upload_path = job.upload_path(video.filename or "video.mp4")
     try:
+        step_started = time.time()
         with upload_path.open("wb") as f:
             shutil.copyfileobj(video.file, f)
+        timings["save"] = time.time() - step_started
 
+        step_started = time.time()
         extract_audio(upload_path, job.source_audio_path)
+        timings["extract"] = time.time() - step_started
+
+        step_started = time.time()
         asr_result = ASR_PROVIDER.transcribe(job.source_audio_path)
+        timings["asr"] = time.time() - step_started
+
         language = normalize_language_code(asr_result.language)
         if not asr_result.segments:
             raise HTTPException(status_code=400, detail="Không nhận diện được lời thoại trong video.")
 
+        step_started = time.time()
         translated = TRANSLATOR.translate(
             [segment.source_text for segment in asr_result.segments],
             source_language=language,
         )
+        timings["translate"] = time.time() - step_started
+
         segments = [
             segment.model_copy(update={"vi_text": vi_text})
             for segment, vi_text in zip(asr_result.segments, translated)
         ]
         job.write_transcript(language=language, segments=segments)
+        step_started = time.time()
+        duration = probe_duration_seconds(upload_path)
+        timings["probe"] = time.time() - step_started
+        elapsed = time.time() - started_at
+        logger.info(
+            "video analyze completed in %.3fs: save=%.3fs extract=%.3fs asr=%.3fs translate=%.3fs probe=%.3fs segments=%d lang=%s asr_model=%s",
+            elapsed,
+            timings.get("save", 0.0),
+            timings.get("extract", 0.0),
+            timings.get("asr", 0.0),
+            timings.get("translate", 0.0),
+            timings.get("probe", 0.0),
+            len(segments),
+            language,
+            getattr(ASR_PROVIDER, "model_size", "unknown"),
+        )
         return VideoAnalyzeResponse(
             job_id=job.job_id,
             language=language,
             language_name=display_name_for(language),
-            duration_seconds=probe_duration_seconds(upload_path),
+            duration_seconds=duration,
             segments=segments,
         )
     except HTTPException:
@@ -762,24 +968,27 @@ def render_video(req: VideoRenderRequest):
         engine = get_tts(req.device)
         params = _params(req)
         sample_rate = getattr(engine, "sample_rate", 48000)
-        audio_by_segment = {}
 
         with inference_lock:
-            for segment in req.segments:
-                text = segment.vi_text.strip()
-                if not text:
-                    continue
-                audio, _chunks_count = _generate_chunks(
-                    engine,
-                    text,
-                    voice_id=req.voice_id,
-                    ref_audio=None,
-                    params=params,
-                    max_chars_per_chunk=req.max_chars_per_chunk,
-                    batch_size=req.batch_size,
-                    crossfade_ms=req.crossfade_ms,
-                )
-                audio_by_segment[segment.id] = audio
+            renderable_segments = [
+                segment for segment in req.segments
+                if segment.vi_text.strip()
+            ]
+            clean_texts = [segment.vi_text.strip() for segment in renderable_segments]
+            audios, _counts = _generate_texts_for_voice(
+                engine,
+                clean_texts,
+                voice_id=req.voice_id,
+                ref_audio=None,
+                params=params,
+                max_chars_per_chunk=req.max_chars_per_chunk,
+                batch_size=req.batch_size,
+                crossfade_ms=req.crossfade_ms,
+            )
+            audio_by_segment = {
+                segment.id: audio
+                for segment, audio in zip(renderable_segments, audios)
+            }
 
         from video_audio import build_timeline_audio, write_wav
 

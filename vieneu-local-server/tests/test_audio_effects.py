@@ -181,9 +181,12 @@ class AudioEffectsTest(unittest.TestCase):
 
         calls = []
 
-        def fake_generate(_engine, text, *, voice_id, **_kwargs):
-            calls.append((text, voice_id))
-            return np.full(5, 0.2 if voice_id == "voice-a" else 0.4, dtype=np.float32), 1
+        def fake_generate_many(_engine, texts, *, voice_id, **_kwargs):
+            calls.extend((text, voice_id) for text in texts)
+            return [
+                np.full(5, 0.2 if voice_id == "voice-a" else 0.4, dtype=np.float32)
+                for _text in texts
+            ], [1 for _text in texts]
 
         conversation = server.ConversationRequest(
             script="Lan: Xin chào\nMinh: Chào bạn",
@@ -208,7 +211,7 @@ class AudioEffectsTest(unittest.TestCase):
             server.TIMELINE_CLIP_CACHE.clear()
             try:
                 with mock.patch.object(server, "get_tts", lambda _device="auto": FakeEngine()):
-                    with mock.patch.object(server, "_generate_chunks", fake_generate):
+                    with mock.patch.object(server, "_generate_texts_for_voice", fake_generate_many):
                         server.synthesize_conversation(conversation)
                         result = server._render_timeline_audio(FakeEngine(), moved, "timeline-test", started_at=0.0)
                 mixed, _sample_rate = sf.read(server.OUTPUT_DIR / result["filename"], dtype="float32")

@@ -354,8 +354,22 @@ function resetResult() {
 
 async function loadHealth() {
   const health = await apiJson("/health");
+  syncDeviceOptions(health);
   const engine = health.engine_device ? `${health.engine} / ${health.engine_device}` : health.engine;
   statusEl.textContent = `${health.model} · ${engine || "chưa load"} · thiết bị ${health.active_device}`;
+}
+
+function syncDeviceOptions(health) {
+  const gpuInput = document.querySelector('input[name="device"][value="gpu"]');
+  const autoInput = document.querySelector('input[name="device"][value="auto"]');
+  if (!gpuInput) return;
+  const gpuAvailable = Boolean(health.gpu_available);
+  gpuInput.disabled = !gpuAvailable;
+  gpuInput.closest("label")?.classList.toggle("disabled", !gpuAvailable);
+  gpuInput.closest("label")?.setAttribute("title", gpuAvailable ? "" : (health.gpu_unavailable_reason || ""));
+  if (!gpuAvailable && gpuInput.checked && autoInput) {
+    autoInput.checked = true;
+  }
 }
 
 function insertTagInto(textarea, tag, tagType = "effect") {

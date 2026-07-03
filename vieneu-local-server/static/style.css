@@ -315,6 +315,19 @@ button:disabled {
   color: var(--primary);
 }
 
+.segmented-option.disabled {
+  cursor: not-allowed;
+}
+
+.segmented-option.disabled span {
+  color: var(--text-light);
+  opacity: 0.55;
+}
+
+.segmented-option.disabled:hover span {
+  color: var(--text-light);
+}
+
 /* Custom range sliders */
 .slider-header {
   display: flex;

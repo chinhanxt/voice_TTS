@@ -9,6 +9,7 @@ import numpy as np
 SENTENCE_END_RE = re.compile(r"[.!?。！？](?:\s|$)")
 CLAUSE_BOUNDARY_RE = re.compile(r"[;:,\u2014](?:\s|$)")
 PAUSE_RE = re.compile(r"^\s*\[(?:pause|nghỉ)\s*:?\s*([0-9]+(?:\.[0-9]+)?)s?\]\s*$", re.IGNORECASE)
+INLINE_PAUSE_RE = re.compile(r"\[(?:pause|nghỉ)\s*:?\s*([0-9]+(?:\.[0-9]+)?)s?\]", re.IGNORECASE)
 SPEAKER_RE = re.compile(r"^\s*([^:\n]{1,80})\s*:\s*(.+?)\s*$")
 
 
@@ -72,6 +73,22 @@ def concatenate_audio_chunks(chunks: list[np.ndarray], sample_rate: int, crossfa
         else:
             result = np.concatenate([result, chunk])
     return result.astype(np.float32)
+
+
+def split_text_by_pause_markers(text: str) -> list[dict]:
+    items: list[dict] = []
+    cursor = 0
+    for match in INLINE_PAUSE_RE.finditer(text):
+        before = text[cursor : match.start()].strip()
+        if before:
+            items.append({"type": "speech", "text": before})
+        seconds = max(0.0, min(10.0, float(match.group(1))))
+        items.append({"type": "pause", "seconds": seconds})
+        cursor = match.end()
+    after = text[cursor:].strip()
+    if after:
+        items.append({"type": "speech", "text": after})
+    return items or ([{"type": "speech", "text": text.strip()}] if text.strip() else [])
 
 
 def parse_podcast_script(script: str) -> list[dict]:

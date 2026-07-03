@@ -49,3 +49,17 @@ class LongformTest(unittest.TestCase):
 
         self.assertEqual(items[0]["text"], "Dòng một\nvẫn là lời Lan")
         self.assertEqual(items[1]["speaker"], "Minh")
+
+    def test_split_text_by_pause_markers_accepts_inline_pause(self):
+        from longform import split_text_by_pause_markers
+
+        items = split_text_by_pause_markers("Xin chào [pause:1.2] quá đã rồi.")
+
+        self.assertEqual(
+            items,
+            [
+                {"type": "speech", "text": "Xin chào"},
+                {"type": "pause", "seconds": 1.2},
+                {"type": "speech", "text": "quá đã rồi."},
+            ],
+        )

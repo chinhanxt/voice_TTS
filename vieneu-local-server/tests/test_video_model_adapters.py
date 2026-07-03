@@ -16,11 +16,12 @@ class VideoModelAdapterTests(unittest.TestCase):
             language_probability = 0.99
 
         class FakeModel:
-            def transcribe(self, path, beam_size, vad_filter):
-                self.last_args = (path, beam_size, vad_filter)
+            def transcribe(self, path, **kwargs):
+                self.last_args = (path, kwargs)
                 return [FakeSegment()], FakeInfo()
 
-        provider = FasterWhisperAsrProvider(model=FakeModel())
+        model = FakeModel()
+        provider = FasterWhisperAsrProvider(model=model)
         result = provider.transcribe(pathlib.Path("/tmp/source.wav"))
 
         self.assertEqual(result.language, "en")
@@ -28,6 +29,9 @@ class VideoModelAdapterTests(unittest.TestCase):
         self.assertEqual(result.segments[0].source_text, "Hello world")
         self.assertEqual(result.segments[0].start, 0.2)
         self.assertEqual(result.segments[0].end, 1.7)
+        self.assertEqual(model.last_args[1]["beam_size"], 1)
+        self.assertEqual(model.last_args[1]["best_of"], 1)
+        self.assertFalse(model.last_args[1]["condition_on_previous_text"])
 
     def test_translator_uses_nllb_source_and_target_codes(self):
         from video_translate import NllbTranslator

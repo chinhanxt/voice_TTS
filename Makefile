@@ -99,7 +99,7 @@ start-custom:
 		printf "  ✅ Trang riêng/API: \033[1;32mđang chạy\033[0m\n"; \
 	else \
 		printf "  ⏳ Trang riêng/API: đang bật...\n"; \
-		cd "$(VIENEU_ROOT)"; setsid "$(VIENEU_ROOT)/.venv/bin/python" ../vieneu-local-server/server.py --host "$(HOST)" --port "$(CUSTOM_PORT)" > "$(RUN_DIR)/custom-wrapper.log" 2>&1 < /dev/null & echo $$! > "$(RUN_DIR)/custom-wrapper.pid"; \
+		cd "$(VIENEU_ROOT)"; setsid uv run python ../vieneu-local-server/server.py --host "$(HOST)" --port "$(CUSTOM_PORT)" > "$(RUN_DIR)/custom-wrapper.log" 2>&1 < /dev/null & echo $$! > "$(RUN_DIR)/custom-wrapper.pid"; \
 	fi
 
 start-vieneu:
@@ -109,7 +109,7 @@ start-vieneu:
 		printf "  ✅ UI gốc VieNeu: \033[1;32mđang chạy\033[0m\n"; \
 	else \
 		printf "  ⏳ UI gốc VieNeu: đang bật...\n"; \
-		cd "$(VIENEU_ROOT)"; setsid "$(VIENEU_ROOT)/.venv/bin/vieneu-web" > "$(RUN_DIR)/vieneu-web.log" 2>&1 < /dev/null & echo $$! > "$(RUN_DIR)/vieneu-web.pid"; \
+		cd "$(VIENEU_ROOT)"; setsid uv run vieneu-web > "$(RUN_DIR)/vieneu-web.log" 2>&1 < /dev/null & echo $$! > "$(RUN_DIR)/vieneu-web.pid"; \
 	fi
 
 status:

@@ -17,6 +17,7 @@ from vieneu_utils.phonemize_text import phonemize_text_with_emotions
 from vieneu_utils.core_utils import split_text_into_chunks, join_audio_chunks
 
 logger = logging.getLogger("Vieneu.V3Turbo")
+V3TurboBatchEngine = None
 
 
 class V3TurboVieNeuTTS(BaseVieneuTTS):
@@ -37,6 +38,7 @@ class V3TurboVieNeuTTS(BaseVieneuTTS):
         # KHÔNG truyền codec_repo → bỏ qua NeuCodec của base; v3 có codec MOSS riêng.
         super().__init__()
         self.sample_rate = 48_000  # v3 = 48 kHz (ghi đè 24 kHz của base)
+        self._batch_engine = None
 
         # Pick engine by device: CPU → torch-free ONNX engine (fast + light), GPU →
         # PyTorch. Device is resolved WITHOUT hard-requiring torch, so a torch-free
@@ -239,7 +241,63 @@ class V3TurboVieNeuTTS(BaseVieneuTTS):
         apply_watermark: bool = True,
         **kwargs: Any,
     ) -> List[np.ndarray]:
-        return [self.infer(t, apply_watermark=apply_watermark, **kwargs) for t in texts]
+        if getattr(self, "backend", None) != "pytorch":
+            return [self.infer(t, apply_watermark=apply_watermark, **kwargs) for t in texts]
+
+        global V3TurboBatchEngine
+        if V3TurboBatchEngine is None:
+            from .v3_turbo_serve import V3TurboBatchEngine as _V3TurboBatchEngine
+            V3TurboBatchEngine = _V3TurboBatchEngine
+        if self._batch_engine is None:
+            self._batch_engine = V3TurboBatchEngine(self.engine)
+
+        ref_codes, voice_token_id = self._resolve_v3_ref(
+            kwargs.get("voice"),
+            kwargs.get("ref_audio"),
+            kwargs.get("ref_codes"),
+        )
+        emotion = kwargs.get("emotion", "natural")
+        max_chars = kwargs.get("max_chars", 256)
+        silence_p = kwargs.get("silence_p", 0.15)
+        crossfade_p = kwargs.get("crossfade_p", 0.0)
+        flat_requests = []
+        owners = []
+        for text_index, text in enumerate(texts):
+            chunks = split_text_into_chunks(text, max_chars=max_chars)
+            if not chunks:
+                chunks = [""]
+            for chunk in chunks:
+                flat_requests.append({
+                    "phonemes": phonemize_text_with_emotions(chunk),
+                    "ref_codes": ref_codes,
+                    "emotion": emotion,
+                    "voice_token_id": voice_token_id,
+                })
+                owners.append(text_index)
+
+        max_batch_size = int(kwargs.get("max_batch_size") or len(flat_requests))
+        generated: List[np.ndarray] = []
+        for i in range(0, len(flat_requests), max(1, max_batch_size)):
+            generated.extend(self._batch_engine.generate_batch(
+                flat_requests[i : i + max(1, max_batch_size)],
+                temperature=kwargs.get("temperature", 0.8),
+                top_k=kwargs.get("top_k", 25),
+                top_p=kwargs.get("top_p", 0.95),
+                repetition_penalty=kwargs.get("repetition_penalty", 1.2),
+                max_new_frames=kwargs.get("max_new_frames", 300),
+                use_cudagraph=kwargs.get("use_cudagraph", False),
+            ))
+
+        grouped: List[List[np.ndarray]] = [[] for _ in texts]
+        for owner, wav in zip(owners, generated):
+            grouped[owner].append(wav)
+        results = [
+            join_audio_chunks(wavs, self.sample_rate, silence_p, crossfade_p)
+            if wavs else np.array([], dtype=np.float32)
+            for wavs in grouped
+        ]
+        return [self._apply_watermark(wav) for wav in results] if apply_watermark else results
 
     def close(self) -> None:
         self.engine = None
+        self._batch_engine = None
