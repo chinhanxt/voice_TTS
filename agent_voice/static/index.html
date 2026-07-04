@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GrokVoice VN - AI Voice Agent</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="glow-bg"></div>
+    
+    <div class="app-container">
+        <!-- Header -->
+        <header>
+            <div class="brand">
+                <span class="grok-logo">G</span>
+                <h1>GrokVoice <span class="accent-text">VN</span></h1>
+            </div>
+            
+            <!-- Connection Status Indicators -->
+            <div class="status-panel">
+                <div class="status-indicator" id="status-stt">
+                    <span class="status-dot"></span> STT (PhoWhisper)
+                </div>
+                <div class="status-indicator" id="status-llm">
+                    <span class="status-dot"></span> LLM (Gemma 2)
+                </div>
+                <div class="status-indicator" id="status-tts">
+                    <span class="status-dot"></span> TTS (VieNeu)
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Workspace -->
+        <main>
+            <!-- Left Panel: Course Quick Reference / Quick Questions -->
+            <section class="info-sidebar">
+                <div class="panel-header">
+                    <h2>Kiến thức Khóa học</h2>
+                    <p class="subtitle">Voice for AI Agents & Applications</p>
+                </div>
+                
+                <div class="quick-questions">
+                    <h3>Hỏi nhanh Agent:</h3>
+                    <button class="quick-ask-btn" data-question="Vocal Bridge là gì và giải quyết vấn đề gì?">
+                        💡 Vocal Bridge là gì?
+                    </button>
+                    <button class="quick-ask-btn" data-question="Kiến trúc Concierge Architecture hoạt động như thế nào?">
+                        💡 Concierge Architecture là gì?
+                    </button>
+                    <button class="quick-ask-btn" data-question="3 mô hình tích hợp giọng nói (Voice Integration Patterns) trong khóa học là gì?">
+                        💡 3 mô hình tích hợp giọng nói?
+                    </button>
+                    <button class="quick-ask-btn" data-question="Làm thế nào để thêm lớp giọng nói (Voice Layer) vào một tác vụ agent có sẵn mà không cần sửa prompt?">
+                        💡 Thêm Voice Layer vào Agent?
+                    </button>
+                    <button class="quick-ask-btn" data-question="Sự khác biệt giữa Native Voice-to-Voice và Cascaded Pipeline là gì?">
+                        💡 Native Voice vs Cascaded?
+                    </button>
+                </div>
+
+                <div class="course-summary-card">
+                    <h4>Concierge Architecture</h4>
+                    <p>Mô hình kết hợp giữa <strong>Real-time Foreground Agent</strong> (tương tác trực tiếp, độ trễ cực thấp) và <strong>Reasoning Background Agent</strong> (suy nghĩ sâu, thực hiện công cụ ngầm) để tối ưu hóa tốc độ và độ tin cậy của ứng dụng đàm thoại.</p>
+                </div>
+            </section>
+
+            <!-- Center Panel: The Orb / Interactive Visualizer -->
+            <section class="visualizer-container">
+                <div class="orb-wrapper">
+                    <!-- Dynamic Canvas for Audio Visualizations -->
+                    <canvas id="visualizer-canvas"></canvas>
+                    
+                    <!-- Central Button Trigger -->
+                    <button id="mic-trigger" class="idle">
+                        <div class="mic-icon-wrapper">
+                            <!-- Mic Icon SVG -->
+                            <svg class="mic-svg" viewBox="0 0 24 24" width="36" height="36">
+                                <path fill="currentColor" d="M12,14A3,3 0 0,0 15,11V5A3,3 0 0,0 12,2A3,3 0 0,0 9,5V11A3,3 0 0,0 12,14M17.3,11C17.3,14 14.76,16.1 12,16.1C9.24,16.1 6.7,14 6.7,11H5C5,14.41 7.72,17.23 11,17.72V21H13V17.72C16.28,17.23 19,14.41 19,11H17.3Z"/>
+                            </svg>
+                            <!-- Audio Wave bars inside button (when recording) -->
+                            <div class="active-pulse-ring"></div>
+                        </div>
+                    </button>
+                </div>
+                
+                <div class="voice-status-display">
+                    <h3 id="agent-state-text">Nhấn để bắt đầu trò chuyện</h3>
+                    <p id="speech-preview-text" class="speech-preview"></p>
+                </div>
+
+                <!-- Controls Bar -->
+                <div class="audio-controls">
+                    <div class="control-group">
+                        <label for="voice-select">Giọng nói TTS:</label>
+                        <select id="voice-select" class="styled-select">
+                            <!-- Populated dynamically -->
+                        </select>
+                    </div>
+                    
+                    <div class="control-group toggle-group">
+                        <label class="switch-label">
+                            <input type="checkbox" id="handsfree-toggle">
+                            <span class="slider"></span>
+                            Rảnh tay (Tự động kích hoạt)
+                        </label>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Right Panel: Live Transcript Drawer -->
+            <section class="chat-transcript-panel">
+                <div class="panel-header">
+                    <h2>Nhật ký Đàm thoại</h2>
+                    <button id="clear-chat" class="clear-btn">Xóa lịch sử</button>
+                </div>
+                
+                <div id="chat-messages" class="chat-messages-container">
+                    <div class="chat-message assistant-message">
+                        <div class="msg-avatar">G</div>
+                        <div class="msg-bubble">
+                            <p>Xin chào! Tôi đã được nạp đầy đủ kiến thức về thiết kế ứng dụng giọng nói (Vocal Bridge, Concierge Architecture). Hãy nhấn vào Mic hoặc đặt câu hỏi để cùng thảo luận nhé!</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Error/Alert toast notifications -->
+    <div id="toast-container"></div>
+    <script src="app.js"></script>
+</body>
+</html>
