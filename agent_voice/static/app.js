@@ -7,6 +7,7 @@ let silenceThreshold = 0.015; // Noise threshold (adjustable)
 let speakStartTime = 0;
 let lastSoundTime = 0;
 let isHandsFree = false;
+let isFillerEnabled = true;
 
 // Concierge (Foreground/Background Agent) State
 let currentFillerAudio = null;
@@ -22,47 +23,63 @@ let audioQueue = [];
 let isPlayingQueue = false;
 let playQueueWhenReady = false;
 let currentFullReplyText = "";
+let isStreamingResponse = false;
+let streamAbortController = null;
 
 const FILLERS = [
     {
-        id: 'giai_the',
-        keywords: ['giải thể', 'doanh nghiệp', 'mẫu đơn', 'pháp lý', 'đơn'],
-        text: 'Dạ em nghe đây ạ, câu hỏi về thủ tục giải thể doanh nghiệp để em kiểm tra kho dữ liệu pháp lý cho anh nhé...'
+        id: 'daily_life',
+        keywords: ['cuộc sống', 'hằng ngày', 'sinh hoạt', 'đời sống'],
+        texts: [
+            'Dạ em nghe đây ạ, chủ đề về cuộc sống hàng ngày đúng không anh, anh đợi em một chút nhé...',
+            'Vâng ạ, để em chia sẻ chút kinh nghiệm về đời sống thường ngày với anh nha, đợi em tí...',
+            'Dạ, chủ đề sinh hoạt đời sống đúng không anh, chờ em một chút em tra cứu thông tin nhé...'
+        ]
     },
     {
-        id: 'vocal_bridge',
-        keywords: ['vocal bridge', 'sdk', 'api', 'thư viện', 'phát triển'],
-        text: 'Dạ em nhận được câu hỏi về bộ công cụ phát triển Vocal Bridge SDK rồi ạ, để em tra cứu tài liệu kỹ thuật cho anh nhé...'
+        id: 'health',
+        keywords: ['sức khỏe', 'thể thao', 'dinh dưỡng', 'tập luyện', 'ăn uống', 'ngủ', 'bệnh', 'đau'],
+        texts: [
+            'Dạ em đã nhận được câu hỏi về sức khỏe và lối sống rồi, anh đợi em tìm thông tin hữu ích nhé...',
+            'Dạ, để em tra cứu các lời khuyên y khoa và chế độ dinh dưỡng tốt nhất gửi anh nha, chờ em chút...',
+            'Vấn đề sức khỏe và luyện tập đúng không anh, đợi em vài giây em xem thông tin nhé...'
+        ]
     },
     {
-        id: 'concierge',
-        keywords: ['concierge', 'foreground', 'background', 'kiến trúc'],
-        text: 'Dạ câu hỏi về kiến trúc Concierge giảm độ trễ đúng không ạ, anh chờ em tra cứu tài liệu bài học nhé...'
+        id: 'cooking',
+        keywords: ['nấu ăn', 'công thức', 'bữa tối', 'món ăn', 'nấu', 'bếp', 'ăn gì'],
+        texts: [
+            'Dạ để em tìm một công thức nấu ăn ngon miệng và dễ làm cho anh ngay nhé...',
+            'Món ăn ngon và công thức chuẩn đúng không anh, đợi em chút em gợi ý ngay đây...',
+            'Dạ, chủ đề bếp núc nấu nướng em rất hào hứng, chờ em một tí em tìm công thức nhé...'
+        ]
     },
     {
-        id: 'latency',
-        keywords: ['độ trễ', 'latency', 'chậm', 'lâu'],
-        text: 'Dạ về vấnới tối ưu độ trễ trong ứng dụng giọng nói, để em kiểm tra tài liệu thiết kế hệ thống nhé...'
+        id: 'productivity',
+        keywords: ['hiệu quả', 'công việc', 'quản lý thời gian', 'làm việc', 'tập trung', 'năng suất'],
+        texts: [
+            'Dạ cách để làm việc hiệu quả và quản lý thời gian tốt hơn đúng không anh, đợi em một chút nhé...',
+            'Dạ, tăng hiệu suất công việc và tập trung tốt hơn đúng không anh, chờ em vài giây nhé...',
+            'Vâng, để em tìm các phương pháp tối ưu hóa thời gian và làm việc năng suất cho anh nha...'
+        ]
     },
     {
-        id: 'call',
-        keywords: ['gọi điện', 'phone', 'telephony', 'cuộc gọi'],
-        text: 'Dạ em đã nhận được câu hỏi về tích hợp cuộc gọi điện thoại rồi, anh đợi em tìm hướng dẫn phần này nhé...'
-    },
-    {
-        id: 'eval',
-        keywords: ['eval', 'đánh giá', 'kiểm thử', 'test'],
-        text: 'Dạ về phương pháp đánh giá chất lượng hội thoại bằng AI, để em tra cứu tài liệu kiểm thử cho anh nhé...'
-    },
-    {
-        id: 'game',
-        keywords: ['tic-tac-toe', 'game', 'trò chơi', 'caro'],
-        text: 'Dạ cách xây dựng trò chơi cờ caro bằng giọng nói đúng không ạ, đợi em mở tài liệu hướng dẫn code nhé...'
+        id: 'learning',
+        keywords: ['học tập', 'ngôn ngữ', 'tiếng anh', 'kỹ năng', 'học', 'nghiên cứu'],
+        texts: [
+            'Dạ về việc học tập và phát triển kỹ năng mới, để em tìm phương pháp hiệu quả nhất nhé...',
+            'Dạ, học tập và rèn luyện kiến thức đúng không anh, anh chờ em một chút em tra cứu nhé...',
+            'Vấn đề học ngoại ngữ và kỹ năng mới đúng không anh, đợi em một chút em tìm tài liệu nha...'
+        ]
     },
     {
         id: 'default',
         keywords: [],
-        text: 'Dạ em đã nhận được câu hỏi của anh rồi, anh chờ em kiểm tra tài liệu kiến thức một chút nhé...'
+        texts: [
+            'Dạ em đã nhận được câu hỏi của anh rồi, anh chờ em một chút nhé...',
+            'Vâng ạ, thông tin này rất hay, anh đợi em vài giây để em suy nghĩ và trả lời nhé...',
+            'Dạ em nghe rõ rồi ạ, anh chờ em một chút để em chuẩn bị câu trả lời tốt nhất nha...'
+        ]
     }
 ];
 
@@ -94,8 +111,10 @@ const agentStateText = document.getElementById('agent-state-text');
 const speechPreviewText = document.getElementById('speech-preview-text');
 const voiceSelect = document.getElementById('voice-select');
 const handsfreeToggle = document.getElementById('handsfree-toggle');
+const fillerToggle = document.getElementById('filler-toggle');
 const chatMessages = document.getElementById('chat-messages');
 const clearChatBtn = document.getElementById('clear-chat');
+
 
 // Initial setup
 window.addEventListener('DOMContentLoaded', () => {
@@ -116,6 +135,10 @@ window.addEventListener('DOMContentLoaded', () => {
             stopListening(true); // stop and cancel VAD
         }
     });
+    fillerToggle.addEventListener('change', (e) => {
+        isFillerEnabled = e.target.checked;
+        logger(`Trạng thái loa câu giờ: ${isFillerEnabled ? 'Bật' : 'Tắt'}`);
+    });
     
     clearChatBtn.addEventListener('click', clearChat);
     
@@ -133,9 +156,229 @@ window.addEventListener('DOMContentLoaded', () => {
         precacheFillers();
     });
     
+    // Bind TikTok Live controls
+    const tiktokConnectBtn = document.getElementById('tiktok-connect-btn');
+    if (tiktokConnectBtn) {
+        tiktokConnectBtn.addEventListener('click', toggleTikTokConnection);
+    }
+
+    async function updateRespondAllState(respondAll) {
+        const response = await fetch('/api/tiktok/respond_all', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ respond_all: respondAll })
+        });
+        if (!response.ok) {
+            throw new Error("Lỗi cập nhật cấu hình trả lời");
+        }
+        const data = await response.json();
+        showToast(data.message, "success");
+    }
+
+    async function updateReadCommentsState(readComments) {
+        const response = await fetch('/api/tiktok/read_comments', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ read_comments: readComments })
+        });
+        if (!response.ok) {
+            throw new Error("Lỗi cập nhật cấu hình đọc");
+        }
+        const data = await response.json();
+        showToast(data.message, "success");
+    }
+
+    const respondAllToggle = document.getElementById('tiktok-respond-all');
+    const readCommentsToggle = document.getElementById('tiktok-read-comments');
+
+    if (respondAllToggle) {
+        respondAllToggle.addEventListener('change', async (e) => {
+            const respondAll = e.target.checked;
+            try {
+                if (respondAll && readCommentsToggle && readCommentsToggle.checked) {
+                    readCommentsToggle.checked = false;
+                    await updateReadCommentsState(false);
+                }
+                await updateRespondAllState(respondAll);
+            } catch (err) {
+                showToast("Không thể cập nhật: " + err.message, "error");
+                e.target.checked = !respondAll;
+            }
+        });
+    }
+
+    if (readCommentsToggle) {
+        readCommentsToggle.addEventListener('change', async (e) => {
+            const readComments = e.target.checked;
+            try {
+                if (readComments && respondAllToggle && respondAllToggle.checked) {
+                    respondAllToggle.checked = false;
+                    await updateRespondAllState(false);
+                }
+                await updateReadCommentsState(readComments);
+            } catch (err) {
+                showToast("Không thể cập nhật: " + err.message, "error");
+                e.target.checked = !readComments;
+            }
+        });
+    }
+    
+    // Bind TikTok Keywords management UI
+    const keywordsBtn = document.getElementById('tiktok-keywords-btn');
+    const keywordsModal = document.getElementById('keywords-modal');
+    const closeKeywordsModal = document.getElementById('close-keywords-modal');
+    const keywordsList = document.getElementById('tiktok-keywords-list');
+    const newKeywordInput = document.getElementById('new-keyword-input');
+    const addKeywordBtn = document.getElementById('add-keyword-btn');
+    
+    if (keywordsBtn && keywordsModal) {
+        keywordsBtn.addEventListener('click', () => {
+            keywordsModal.classList.add('active');
+            loadBannedKeywords();
+        });
+    }
+    
+    if (closeKeywordsModal && keywordsModal) {
+        closeKeywordsModal.addEventListener('click', () => {
+            keywordsModal.classList.remove('active');
+        });
+        
+        // Click outside content to close
+        keywordsModal.addEventListener('click', (e) => {
+            if (e.target === keywordsModal) {
+                keywordsModal.classList.remove('active');
+            }
+        });
+    }
+    
+    async function loadBannedKeywords() {
+        try {
+            const response = await fetch('/api/tiktok/keywords');
+            if (response.ok) {
+                const data = await response.json();
+                renderKeywordBadges(data.keywords);
+            }
+        } catch (e) {
+            logger("Không thể tải danh sách từ khóa cấm: " + e.message);
+        }
+    }
+    
+    function renderKeywordBadges(keywords) {
+        if (!keywordsList) return;
+        keywordsList.innerHTML = '';
+        if (keywords.length === 0) {
+            keywordsList.innerHTML = '<span style="font-size:11px; opacity:0.6; padding: 4px;">Trống</span>';
+            return;
+        }
+        keywords.forEach(kw => {
+            const badge = document.createElement('span');
+            badge.className = 'keyword-badge';
+            badge.textContent = kw;
+            
+            const removeBtn = document.createElement('span');
+            removeBtn.className = 'remove-btn';
+            removeBtn.textContent = '×';
+            removeBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                removeBannedKeyword(kw);
+            });
+            
+            badge.appendChild(removeBtn);
+            keywordsList.appendChild(badge);
+        });
+    }
+    
+    async function removeBannedKeyword(keyword) {
+        try {
+            const response = await fetch('/api/tiktok/keywords/remove', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ keyword })
+            });
+            if (response.ok) {
+                const data = await response.json();
+                renderKeywordBadges(data.keywords);
+                showToast(`Đã xóa từ cấm: ${keyword}`, 'success');
+            }
+        } catch (e) {
+            showToast("Lỗi khi xóa từ khóa cấm: " + e.message);
+        }
+    }
+    
+    if (addKeywordBtn && newKeywordInput) {
+        addKeywordBtn.addEventListener('click', async () => {
+            const keyword = newKeywordInput.value.trim();
+            if (!keyword) return;
+            try {
+                const response = await fetch('/api/tiktok/keywords', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ keyword })
+                });
+                if (response.ok) {
+                    const data = await response.json();
+                    renderKeywordBadges(data.keywords);
+                    newKeywordInput.value = '';
+                    showToast(`Đã thêm từ cấm: ${keyword}`, 'success');
+                }
+            } catch (e) {
+                showToast("Lỗi khi thêm từ khóa cấm: " + e.message);
+            }
+        });
+        
+        newKeywordInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                addKeywordBtn.click();
+            }
+        });
+    }
+    
+    // Initialize TikTok WebSocket status monitoring
+    initTikTokWS();
+    
+    // Tab switching logic
+    const tabButtons = document.querySelectorAll('.tab-btn');
+    const tabContents = document.querySelectorAll('.tab-content');
+    
+    tabButtons.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const tabName = btn.getAttribute('data-tab');
+            
+            // Toggle active buttons
+            tabButtons.forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            
+            // Toggle active content
+            tabContents.forEach(content => {
+                content.classList.remove('active');
+                if (content.id === `tab-${tabName}-content`) {
+                    content.classList.add('active');
+                }
+            });
+            
+            // Trigger canvas resize to ensure visualizer renders correctly on return
+            if (tabName === 'agent') {
+                resizeCanvas();
+            }
+        });
+    });
+    
+    // Bind TikTok Clear Log button
+    const clearTiktokLogBtn = document.getElementById('clear-tiktok-log');
+    if (clearTiktokLogBtn) {
+        clearTiktokLogBtn.addEventListener('click', () => {
+            const logContainer = document.getElementById('tiktok-events-log');
+            if (logContainer) {
+                logContainer.innerHTML = '<div class="empty-log-state">Chưa có bình luận nào...</div>';
+            }
+        });
+    }
+    
     // Start visualization loop
     requestAnimationFrame(renderVisualizer);
 });
+
+
 
 function resizeCanvas() {
     canvas.width = canvas.parentElement.clientWidth;
@@ -162,6 +405,34 @@ function showToast(message, type = 'error') {
     }, 6000);
 }
 
+// Helper to remove all emojis and icons
+function removeEmojis(str) {
+    if (!str) return '';
+    return Array.from(str)
+        .filter(c => {
+            const code = c.codePointAt(0);
+            return code < 0x10000 && !(code >= 0x2600 && code <= 0x27BF);
+        })
+        .join('');
+}
+
+function formatResponseForUI(text) {
+    if (!text) return '';
+    let html = text;
+    // Remove bracket expressions like [cười], [thở dài], [hắng giọng] from UI
+    html = html.replace(/\[cười\]/g, '');
+    html = html.replace(/\[thở dài\]/g, '');
+    html = html.replace(/\[hắng giọng\]/g, '');
+    
+    // Remove bold markdown asterisks
+    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    // Remove italic markdown asterisks
+    html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    // Replace list bullets at start of lines
+    html = html.replace(/^\s*[-+*]\s+/gm, '• ');
+    return html;
+}
+
 // API Helpers
 async function checkHealth() {
     try {
@@ -173,13 +444,13 @@ async function checkHealth() {
         // Update connection status lights
         updateStatusLight('status-stt', health.stt_loaded);
         updateStatusLight('status-llm', health.ollama_connected);
-        updateStatusLight('status-tts', health.vieneu_connected);
+        updateStatusLight('status-tts', health.kokoro_connected);
         
         if (!health.ollama_connected) {
             showToast("Không tìm thấy Ollama hoặc Gemma 2. Vui lòng đảm bảo Ollama đang hoạt động và đã tải mô hình gemma2:2b.", "error");
         }
-        if (!health.vieneu_connected) {
-            showToast("Hệ thống phát âm VieNeu-TTS chưa được bật. Phản hồi sẽ không có giọng phát âm.", "error");
+        if (!health.kokoro_connected) {
+            showToast("Hệ thống phát âm Kokoro-TTS chưa được bật. Phản hồi sẽ không có giọng phát âm.", "error");
         }
     } catch (e) {
         updateStatusLight('status-stt', false);
@@ -208,9 +479,11 @@ async function fetchVoices() {
             const option = document.createElement('option');
             option.value = voice.id;
             option.textContent = voice.name;
-            if (voice.id === 'Bình An') option.selected = true;
+            if (voice.id === 'diem_trinh') option.selected = true;
             voiceSelect.appendChild(option);
         });
+        
+
         
         // Start precaching fillers for the selected voice
         precacheFillers();
@@ -235,6 +508,7 @@ function setAppState(state) {
             break;
         case 'processing':
             agentStateText.textContent = 'Đang suy nghĩ...';
+            speechPreviewText.textContent = '';
             break;
         case 'speaking':
             agentStateText.textContent = 'Đang trả lời...';
@@ -334,13 +608,13 @@ function monitorMicLevel() {
     // If volume is above threshold, reset silence timer
     if (average > silenceThreshold) {
         lastSoundTime = now;
-        if (now - speakStartTime > 500) {
+        if (now - speakStartTime > 300) {
             speechPreviewText.textContent = "Hệ thống đang thu âm giọng của bạn...";
         }
     }
     
-    // Silence detection: If silence lasts longer than 0.8s after user has started speaking
-    if (now - lastSoundTime > 800 && now - speakStartTime > 800) {
+    // Silence detection: If silence lasts longer than 0.45s after user has started speaking
+    if (now - lastSoundTime > 450 && now - speakStartTime > 450) {
         logger("Phát hiện khoảng lặng, tự động dừng thu âm...");
         stopListening(false); // stop naturally
         return;
@@ -392,23 +666,31 @@ async function processRecording() {
     stopAllAudio();
     setAppState('processing');
     
-    const defaultFiller = FILLERS[FILLERS.length - 1];
-    logger(`Bắt đầu phát ngay filler mặc định để giảm trễ tối đa: [${defaultFiller.id}]`);
-    
-    // Create assistant bubble immediately
-    const messageDiv = addChatMessage('assistant', defaultFiller.text, true);
-    activeBubbleParagraph = messageDiv.querySelector('.msg-bubble p');
-    
-    const dotsSpan = document.createElement('span');
-    dotsSpan.className = 'thinking-dots';
-    dotsSpan.textContent = ' 🔍...';
-    activeBubbleParagraph.appendChild(dotsSpan);
-    
-    // Play filler audio instantly
-    playFiller(defaultFiller);
-    
-    // Transcribe and trigger LLM background response in parallel
-    transcribeAndTriggerLLM(audioBlob, messageDiv);
+    if (isFillerEnabled) {
+        const defaultFiller = FILLERS[FILLERS.length - 1];
+        const textIndex = Math.floor(Math.random() * defaultFiller.texts.length);
+        const defaultText = defaultFiller.texts[textIndex];
+        logger(`Bắt đầu phát ngay filler mặc định để giảm trễ tối đa: [${defaultFiller.id}_${textIndex}]`);
+        
+        // Create assistant bubble immediately
+        const messageDiv = addChatMessage('assistant', defaultText, true);
+        activeBubbleParagraph = messageDiv.querySelector('.msg-bubble p');
+        
+        const dotsSpan = document.createElement('span');
+        dotsSpan.className = 'thinking-dots';
+        dotsSpan.textContent = ' 🔍...';
+        activeBubbleParagraph.appendChild(dotsSpan);
+        
+        // Play filler audio instantly
+        playFiller(defaultFiller, textIndex);
+        
+        // Transcribe and trigger LLM background response in parallel
+        transcribeAndTriggerLLM(audioBlob, messageDiv);
+    } else {
+        logger(`Xử lý yêu cầu trực tiếp, không sử dụng filler.`);
+        activeBubbleParagraph = null;
+        transcribeAndTriggerLLM(audioBlob, null);
+    }
 }
 
 async function transcribeAndTriggerLLM(audioBlob, messageDiv) {
@@ -429,7 +711,7 @@ async function transcribeAndTriggerLLM(audioBlob, messageDiv) {
         if (!text) {
             logger("Không nhận diện được giọng nói hoặc khoảng lặng. Dừng filler.");
             stopAllAudio();
-            messageDiv.remove(); // Remove the assistant bubble we created
+            if (messageDiv) messageDiv.remove(); // Remove the assistant bubble we created
             setAppState('idle');
             if (isHandsFree) {
                 setTimeout(startListening, 1000);
@@ -447,15 +729,25 @@ async function transcribeAndTriggerLLM(audioBlob, messageDiv) {
                 <p>${text}</p>
             </div>
         `;
-        chatMessages.insertBefore(userDiv, messageDiv);
+        if (messageDiv) {
+            chatMessages.insertBefore(userDiv, messageDiv);
+        } else {
+            chatMessages.appendChild(userDiv);
+        }
         chatMessages.scrollTop = chatMessages.scrollHeight;
         
         // Update the filler text on the bubble to be context-aware once transcription completes!
         const cleanPrompt = text.toLowerCase();
         let matchedFiller = FILLERS.find(f => f.keywords.some(kw => cleanPrompt.includes(kw)));
         if (matchedFiller && matchedFiller.id !== 'default') {
-            logger(`Cập nhật text hiển thị phù hợp ngữ cảnh: ${matchedFiller.id}`);
-            activeBubbleParagraph.innerHTML = `Dạ em nghe rõ rồi ạ. ${matchedFiller.text} <span class="thinking-dots"> 🔍...</span>`;
+            const matchedIndex = Math.floor(Math.random() * matchedFiller.texts.length);
+            const matchedText = matchedFiller.texts[matchedIndex];
+            logger(`Cập nhật text hiển thị phù hợp ngữ cảnh: ${matchedFiller.id}_${matchedIndex}`);
+            if (isFillerEnabled && activeBubbleParagraph) {
+                activeBubbleParagraph.innerHTML = `Dạ em nghe rõ rồi ạ. ${matchedText} <span class="thinking-dots"> 🔍...</span>`;
+            } else if (activeBubbleParagraph) {
+                activeBubbleParagraph.innerHTML = `Dạ em nghe rõ rồi ạ. Đang chuẩn bị câu trả lời... <span class="thinking-dots"> 🔍...</span>`;
+            }
         }
         
         // Fetch final response in background
@@ -464,7 +756,7 @@ async function transcribeAndTriggerLLM(audioBlob, messageDiv) {
     } catch (e) {
         logger("Lỗi trong quá trình xử lý ngầm: " + e.message);
         stopAllAudio();
-        messageDiv.remove();
+        if (messageDiv) messageDiv.remove();
         setAppState('idle');
         if (isHandsFree) setTimeout(startListening, 2000);
     }
@@ -488,7 +780,7 @@ async function askAgent(prompt) {
         if (!response.ok) throw new Error("Agent response failed");
         
         const data = await response.json();
-        const reply = data.response;
+        const reply = removeEmojis(data.response);
         
         addChatMessage('assistant', reply);
         
@@ -506,7 +798,7 @@ async function askAgent(prompt) {
     }
 }
 
-// Call VieNeu TTS and Play back audio
+// Call Kokoro TTS and Play back audio
 async function speakResponse(text) {
     setAppState('processing');
     agentStateText.textContent = 'Đang tạo giọng nói...';
@@ -532,7 +824,7 @@ async function speakResponse(text) {
         playAudio(audioUrl);
         
     } catch (e) {
-        showToast("Không thể phát âm phản hồi. VieNeu-TTS đang offline hoặc gặp lỗi: " + e.message, "info");
+        showToast("Không thể phát âm phản hồi. Kokoro-TTS đang offline hoặc gặp lỗi: " + e.message, "info");
         setAppState('idle');
         if (isHandsFree) setTimeout(startListening, 3000);
     }
@@ -587,7 +879,7 @@ function playAudio(url) {
 
 // UI Helpers
 function addChatMessage(role, text, isConcierge = false) {
-    const avatar = role === 'user' ? 'U' : (isConcierge ? 'L' : 'G');
+    const avatar = role === 'user' ? 'U' : 'A';
     const messageClass = role === 'user' ? 'user-message' : 'assistant-message';
     const bubbleClass = isConcierge ? 'concierge-bubble' : '';
     
@@ -630,6 +922,11 @@ function renderVisualizer() {
         dataArray = new Uint8Array(bufferLength);
         analyser.getByteFrequencyData(dataArray);
     }
+    
+    // Compute volume levels for animation
+    const audioLevel = getAverageLevel(dataArray);
+    
+
     
     // Draw background outer glowing orbits
     ctx.beginPath();
@@ -760,6 +1057,16 @@ function logger(msg) {
 // ==========================================
 
 function stopAllAudio() {
+    if (streamAbortController) {
+        try {
+            streamAbortController.abort();
+        } catch (err) {
+            logger("Lỗi khi abort stream: " + err.message);
+        }
+        streamAbortController = null;
+    }
+    isStreamingResponse = false;
+
     if (currentFillerAudio) {
         currentFillerAudio.pause();
         currentFillerAudio = null;
@@ -788,27 +1095,32 @@ async function precacheFillers() {
     logger("Đang tải trước âm thanh câu giờ (filler audios) song song...");
     const voiceId = voiceSelect.value;
     
-    const promises = FILLERS.map(async (filler) => {
-        const cacheKey = `${voiceId}_${filler.id}`;
-        if (cachedFillerUrls.has(cacheKey)) return;
-        try {
-            const response = await fetch('/api/tts', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    text: filler.text,
-                    voice_id: voiceId,
-                    temperature: 0.8
-                })
-            });
-            if (response.ok) {
-                const data = await response.json();
-                cachedFillerUrls.set(cacheKey, data.audio_url);
-                logger(`Đã tải trước filler: ${filler.id}`);
-            }
-        } catch (e) {
-            logger(`Lỗi khi tải trước filler ${filler.id}: ${e.message}`);
-        }
+    const promises = [];
+    FILLERS.forEach((filler) => {
+        filler.texts.forEach((text, index) => {
+            const cacheKey = `${voiceId}_${filler.id}_${index}`;
+            if (cachedFillerUrls.has(cacheKey)) return;
+            promises.push((async () => {
+                try {
+                    const response = await fetch('/api/tts', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            text: text,
+                            voice_id: voiceId,
+                            temperature: 0.8
+                        })
+                    });
+                    if (response.ok) {
+                        const data = await response.json();
+                        cachedFillerUrls.set(cacheKey, data.audio_url);
+                        logger(`Đã tải trước filler: ${filler.id}_${index}`);
+                    }
+                } catch (e) {
+                    logger(`Lỗi khi tải trước filler ${filler.id}_${index}: ${e.message}`);
+                }
+            })());
+        });
     });
     
     await Promise.all(promises);
@@ -820,42 +1132,50 @@ async function startConciergeFlow(prompt) {
     stopAllAudio();
     setAppState('processing');
     
-    // 1. Identify the filler
-    const cleanPrompt = prompt.toLowerCase();
-    let matchedFiller = FILLERS.find(f => f.keywords.some(kw => cleanPrompt.includes(kw))) || FILLERS[FILLERS.length - 1];
-    
-    logger(`Tìm thấy filler phù hợp cho prompt: "${prompt}" -> [${matchedFiller.id}]`);
-    
-    // 2. Create the Assistant chat bubble with the filler text and a "thinking dots" indicator
-    const messageDiv = addChatMessage('assistant', matchedFiller.text, true);
-    activeBubbleParagraph = messageDiv.querySelector('.msg-bubble p');
-    
-    // Append the thinking dots HTML element
-    const dotsSpan = document.createElement('span');
-    dotsSpan.className = 'thinking-dots';
-    dotsSpan.textContent = ' 🔍...';
-    activeBubbleParagraph.appendChild(dotsSpan);
-    
-    // 3. Play the Filler Audio (in parallel with the LLM call)
-    playFiller(matchedFiller);
+    if (isFillerEnabled) {
+        // 1. Identify the filler
+        const cleanPrompt = prompt.toLowerCase();
+        let matchedFiller = FILLERS.find(f => f.keywords.some(kw => cleanPrompt.includes(kw))) || FILLERS[FILLERS.length - 1];
+        const textIndex = Math.floor(Math.random() * matchedFiller.texts.length);
+        const fillerText = matchedFiller.texts[textIndex];
+        
+        logger(`Tìm thấy filler phù hợp cho prompt: "${prompt}" -> [${matchedFiller.id}_${textIndex}]`);
+        
+        // 2. Create the Assistant chat bubble with the filler text and a "thinking dots" indicator
+        const messageDiv = addChatMessage('assistant', fillerText, true);
+        activeBubbleParagraph = messageDiv.querySelector('.msg-bubble p');
+        
+        // Append the thinking dots HTML element
+        const dotsSpan = document.createElement('span');
+        dotsSpan.className = 'thinking-dots';
+        dotsSpan.textContent = ' 🔍...';
+        activeBubbleParagraph.appendChild(dotsSpan);
+        
+        // 3. Play the Filler Audio (in parallel with the LLM call)
+        playFiller(matchedFiller, textIndex);
+    } else {
+        logger(`Nhận câu hỏi gợi ý với filler OFF. Chờ kết quả LLM trực tiếp.`);
+        activeBubbleParagraph = null;
+    }
     
     // 4. Fetch the final LLM response
     fetchBackgroundResponse(prompt);
 }
 
-async function playFiller(filler) {
+async function playFiller(filler, textIndex) {
     const voiceId = voiceSelect.value;
-    const cacheKey = `${voiceId}_${filler.id}`;
+    const cacheKey = `${voiceId}_${filler.id}_${textIndex}`;
     let audioUrl = cachedFillerUrls.get(cacheKey);
+    const fillerText = filler.texts[textIndex];
     
     if (!audioUrl) {
-        logger(`Chưa có cache cho filler: ${filler.id}. Đang tạo TTS trực tiếp...`);
+        logger(`Chưa có cache cho filler: ${filler.id}_${textIndex}. Đang tạo TTS trực tiếp...`);
         try {
             const response = await fetch('/api/tts', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    text: filler.text,
+                    text: fillerText,
                     voice_id: voiceId,
                     temperature: 0.8
                 })
@@ -927,6 +1247,17 @@ async function playFiller(filler) {
 }
 
 async function fetchBackgroundResponse(prompt) {
+    if (streamAbortController) {
+        try {
+            streamAbortController.abort();
+        } catch (err) {
+            // ignore
+        }
+    }
+    streamAbortController = new AbortController();
+    const currentController = streamAbortController;
+    isStreamingResponse = true;
+
     playReplyWhenReady = false;
     isReplyReady = false;
     currentReplyAudio = null;
@@ -935,7 +1266,7 @@ async function fetchBackgroundResponse(prompt) {
     // Clear audio queue
     audioQueue = [];
     isPlayingQueue = false;
-    playQueueWhenReady = false;
+    playQueueWhenReady = !isFillerEnabled;
     
     const startTime = Date.now();
     let addedReplyLabel = false;
@@ -945,6 +1276,7 @@ async function fetchBackgroundResponse(prompt) {
         const response = await fetch('/api/respond/stream', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: currentController.signal,
             body: JSON.stringify({
                 prompt: prompt,
                 history: chatHistory
@@ -964,8 +1296,27 @@ async function fetchBackgroundResponse(prompt) {
             const chunk = decoder.decode(value, { stream: true });
             if (!chunk) continue;
             
-            sentenceBuffer += chunk;
-            currentFullReplyText += chunk;
+            const cleanChunk = removeEmojis(chunk);
+            
+            sentenceBuffer += cleanChunk;
+            currentFullReplyText += cleanChunk;
+            
+            // If activeBubbleParagraph is null, we create it dynamically when the first LLM token arrives!
+            if (!activeBubbleParagraph) {
+                const newAssistantDiv = document.createElement('div');
+                newAssistantDiv.className = 'chat-message assistant-message';
+                newAssistantDiv.innerHTML = `
+                    <div class="msg-avatar">A</div>
+                    <div class="msg-bubble">
+                        <p><strong>Trợ lý:</strong> <span class="assistant-reply-text"></span></p>
+                    </div>
+                `;
+                chatMessages.appendChild(newAssistantDiv);
+                chatMessages.scrollTop = chatMessages.scrollHeight;
+                activeBubbleParagraph = newAssistantDiv.querySelector('.msg-bubble p');
+                addedReplyLabel = true;
+                dotsRemoved = true;
+            }
             
             // Remove thinking dots
             if (!dotsRemoved && activeBubbleParagraph) {
@@ -977,11 +1328,13 @@ async function fetchBackgroundResponse(prompt) {
             // Update UI with the text stream (prepend "Trợ lý:" once)
             if (activeBubbleParagraph) {
                 if (!addedReplyLabel) {
-                    activeBubbleParagraph.innerHTML += ` <br><br><strong>Trợ lý:</strong> `;
+                    activeBubbleParagraph.innerHTML += ` <br><br><strong>Trợ lý:</strong> <span class="assistant-reply-text"></span>`;
                     addedReplyLabel = true;
                 }
-                // Append text chunk directly to UI
-                activeBubbleParagraph.innerHTML += chunk;
+                const replySpan = activeBubbleParagraph.querySelector('.assistant-reply-text');
+                if (replySpan) {
+                    replySpan.innerHTML = formatResponseForUI(currentFullReplyText);
+                }
             }
             
             // Look for sentence boundaries: . ? ! or newline
@@ -1009,24 +1362,42 @@ async function fetchBackgroundResponse(prompt) {
         }
         
         logger(`Luồng text LLM hoàn tất trong ${(Date.now() - startTime) / 1000}s. Tổng độ dài: ${currentFullReplyText.length} ký tự.`);
+        if (streamAbortController === currentController) {
+            isStreamingResponse = false;
+            streamAbortController = null;
+        }
         
         // Save to chat history
         chatHistory.push({ role: 'user', content: prompt });
         chatHistory.push({ role: 'assistant', content: currentFullReplyText });
         
     } catch (e) {
-        logger("Lỗi trong quá trình nhận phản hồi: " + e.message);
-        stopAllAudio();
-        setAppState('idle');
-        if (isHandsFree) setTimeout(startListening, 2000);
+        if (e.name === 'AbortError') {
+            logger("Yêu cầu stream bị hủy bỏ (Aborted).");
+        } else {
+            logger("Lỗi trong quá trình nhận phản hồi: " + e.message);
+            stopAllAudio();
+            setAppState('idle');
+            if (isHandsFree) setTimeout(startListening, 2000);
+        }
+        if (streamAbortController === currentController) {
+            isStreamingResponse = false;
+            streamAbortController = null;
+        }
     }
 }
 
 function findFirstSentenceEnd(text) {
-    // Look for sentence endings (., ?, !, newline, or semicolon) that are not part of decimals (e.g. 1.5)
-    const regex = /[.?!;\n]/g;
+    // 1. Check if there is an incomplete emotion tag like "[cười" without closing "]"
+    const lastOpen = text.lastIndexOf('[');
+    const lastClose = text.lastIndexOf(']');
+    const incompleteTag = lastOpen > lastClose;
+    
+    // 2. Look for sentence endings (., ?, !, newline, or semicolon) that are not part of decimals (e.g. 1.5)
+    const sentenceRegex = /[.?!;\n]/g;
     let match;
-    while ((match = regex.exec(text)) !== null) {
+    let firstSentenceEnd = -1;
+    while ((match = sentenceRegex.exec(text)) !== null) {
         const idx = match.index;
         if (text[idx] === '.') {
             const prevChar = text[idx - 1];
@@ -1035,8 +1406,41 @@ function findFirstSentenceEnd(text) {
                 continue; // Decimal dot, ignore
             }
         }
-        return idx;
+        // If there's an incomplete tag before this index, don't split yet
+        if (incompleteTag && idx > lastOpen) {
+            continue;
+        }
+        firstSentenceEnd = idx;
+        break;
     }
+    
+    // 3. Look for phrase endings (comma or colon) to split early
+    const phraseRegex = /[,:]/g;
+    let firstPhraseEnd = -1;
+    while ((match = phraseRegex.exec(text)) !== null) {
+        const idx = match.index;
+        
+        // If there's an incomplete tag before this index, don't split yet
+        if (incompleteTag && idx > lastOpen) {
+            continue;
+        }
+        
+        // Split at phrase boundary only if the text before it has enough words (>= 4 words)
+        const textBefore = text.substring(0, idx);
+        const words = textBefore.trim().split(/\s+/).filter(w => w.length > 0);
+        if (words.length >= 4) {
+            firstPhraseEnd = idx;
+            break;
+        }
+    }
+    
+    // 4. Return the earliest boundary found
+    if (firstSentenceEnd !== -1 && firstPhraseEnd !== -1) {
+        return Math.min(firstSentenceEnd, firstPhraseEnd);
+    }
+    if (firstSentenceEnd !== -1) return firstSentenceEnd;
+    if (firstPhraseEnd !== -1) return firstPhraseEnd;
+    
     return -1;
 }
 
@@ -1117,6 +1521,11 @@ function addToAudioQueue(audioUrl) {
 function playNextInQueue() {
     if (audioQueue.length === 0) {
         isPlayingQueue = false;
+        if (isStreamingResponse) {
+            logger("Hàng đợi tạm thời trống nhưng LLM vẫn đang stream. Chờ câu tiếp theo...");
+            playQueueWhenReady = true;
+            return;
+        }
         // If everything finished playing, return to idle
         logger("Tất cả âm thanh trong hàng đợi đã phát xong. Quay về trạng thái chờ.");
         stopAllAudio();
@@ -1166,3 +1575,227 @@ function playNextInQueue() {
         playNextInQueue();
     });
 }
+
+// TikTok Live Integration Logic
+let tiktokWS = null;
+
+function initTikTokWS() {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${protocol}//${window.location.host}/api/tiktok/ws`;
+    
+    logger(`Đang kết nối WebSocket giám sát TikTok: ${wsUrl}`);
+    tiktokWS = new WebSocket(wsUrl);
+    
+    tiktokWS.onmessage = (event) => {
+        try {
+            const data = JSON.parse(event.data);
+            if (data.type === 'status') {
+                updateTikTokStatusUI(data.connected, data.username, data.respond_all, data.read_comments);
+            } else if (data.type === 'log') {
+                logTikTokEvent('Hệ thống', data.message);
+            } else if (data.type === 'event') {
+                handleTikTokLiveEvent(data);
+            }
+        } catch (e) {
+            console.error("Lỗi parse dữ liệu WebSocket TikTok:", e);
+        }
+    };
+    
+    tiktokWS.onclose = () => {
+        logger("Mất kết nối WebSocket TikTok. Đang thử kết nối lại sau 3 giây...");
+        setTimeout(initTikTokWS, 3000);
+    };
+    
+    tiktokWS.onerror = (err) => {
+        console.error("Lỗi WebSocket TikTok:", err);
+    };
+}
+
+function updateTikTokStatusUI(connected, username, respondAll, readComments) {
+    const statusBox = document.getElementById('tiktok-status');
+    const connectBtn = document.getElementById('tiktok-connect-btn');
+    const usernameInput = document.getElementById('tiktok-username');
+    const respondAllToggle = document.getElementById('tiktok-respond-all');
+    const readCommentsToggle = document.getElementById('tiktok-read-comments');
+    
+    if (connected) {
+        statusBox.innerHTML = `<span style="color:#10b981">🟢 Đang kết nối: ${username}</span>`;
+        connectBtn.textContent = 'Ngắt kết nối';
+        connectBtn.classList.add('connected');
+        if (usernameInput) {
+            usernameInput.value = username;
+            usernameInput.disabled = true;
+        }
+        if (respondAllToggle) {
+            respondAllToggle.checked = respondAll;
+        }
+        if (readCommentsToggle) {
+            readCommentsToggle.checked = readComments;
+        }
+    } else {
+        statusBox.innerHTML = `⚪ Trạng thái: Chưa kết nối`;
+        connectBtn.textContent = 'Kết nối TikTok';
+        connectBtn.classList.remove('connected');
+        if (usernameInput) {
+            usernameInput.disabled = false;
+        }
+        if (respondAllToggle) {
+            respondAllToggle.checked = false;
+        }
+        if (readCommentsToggle) {
+            readCommentsToggle.checked = false;
+        }
+    }
+}
+
+async function toggleTikTokConnection() {
+    const connectBtn = document.getElementById('tiktok-connect-btn');
+    const isConnected = connectBtn.classList.contains('connected');
+    
+    if (isConnected) {
+        try {
+            const response = await fetch('/api/tiktok/disconnect', { method: 'POST' });
+            if (response.ok) {
+                showToast("Đã gửi yêu cầu ngắt kết nối TikTok.", "success");
+            } else {
+                throw new Error("Ngắt kết nối thất bại");
+            }
+        } catch (err) {
+            showToast("Không thể ngắt kết nối: " + err.message, "error");
+        }
+    } else {
+        const usernameInput = document.getElementById('tiktok-username');
+        const username = usernameInput ? usernameInput.value.trim() : '';
+        const respondAllToggle = document.getElementById('tiktok-respond-all');
+        const respondAll = respondAllToggle ? respondAllToggle.checked : false;
+        const readCommentsToggle = document.getElementById('tiktok-read-comments');
+        const readComments = readCommentsToggle ? readCommentsToggle.checked : false;
+        
+        if (!username) {
+            showToast("Vui lòng nhập Username TikTok!", "error");
+            return;
+        }
+        
+        try {
+            showToast("Đang kết nối tới phòng Live...", "info");
+            const response = await fetch('/api/tiktok/connect', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, respond_all: respondAll, read_comments: readComments })
+            });
+            
+            if (response.ok) {
+                showToast("Yêu cầu kết nối TikTok đã được gửi thành công.", "success");
+            } else {
+                const errorData = await response.json();
+                throw new Error(errorData.detail || "Kết nối thất bại");
+            }
+        } catch (err) {
+            showToast("Không thể kết nối TikTok Live: " + err.message, "error");
+        }
+    }
+}
+
+function logTikTokEvent(user, text, response = '', isReadComment = false) {
+    const logContainer = document.getElementById('tiktok-events-log');
+    if (!logContainer) return;
+    
+    // Remove empty log state if present
+    const emptyState = logContainer.querySelector('.empty-log-state');
+    if (emptyState) {
+        emptyState.remove();
+    }
+    
+    // Check if we already have a log item for this user and comment to avoid duplicates
+    let existingItem = null;
+    const items = logContainer.getElementsByClassName('tiktok-event-item');
+    for (let i = items.length - 1; i >= 0; i--) {
+        const itemUserEl = items[i].querySelector('.event-user');
+        const itemTextEl = items[i].querySelector('.event-text');
+        if (itemUserEl && itemTextEl) {
+            const itemUser = itemUserEl.textContent.trim().replace(/:$/, '');
+            const itemText = itemTextEl.textContent.trim();
+            if (itemUser === user && itemText === text) {
+                existingItem = items[i];
+                break;
+            }
+        }
+    }
+    
+    if (existingItem) {
+        // Update response
+        let html = `<span class="event-user">${user}:</span> <span class="event-text">${text}</span>`;
+        if (response) {
+            if (isReadComment) {
+                html += `<br><span class="event-response">↳ Đọc cmt: ${response}</span>`;
+            } else {
+                html += `<br><span class="event-response">↳ AI: ${response}</span>`;
+            }
+        }
+        existingItem.innerHTML = html;
+        if (response && user !== 'Hệ thống') {
+            if (isReadComment) {
+                addChatMessage('assistant', `[Đọc ${user}]: ${response}`);
+            } else {
+                addChatMessage('assistant', `[Trả lời ${user}]: ${response}`);
+            }
+        }
+        return;
+    }
+    
+    // Limit log size to prevent memory/DOM lag
+    while (logContainer.children.length >= 100) {
+        logContainer.removeChild(logContainer.firstChild);
+    }
+    
+    const item = document.createElement('div');
+    item.className = 'tiktok-event-item';
+    
+    // Determine if it's a gift or system message to apply special styles
+    if (text.includes('🎁') || user === 'Hệ thống') {
+        item.classList.add('gift-item');
+    }
+    
+    let html = `<span class="event-user">${user}:</span> <span class="event-text">${text}</span>`;
+    if (response) {
+        if (isReadComment) {
+            html += `<br><span class="event-response">↳ Đọc cmt: ${response}</span>`;
+        } else {
+            html += `<br><span class="event-response">↳ AI: ${response}</span>`;
+        }
+    }
+    
+    item.innerHTML = html;
+    logContainer.appendChild(item);
+    logContainer.scrollTop = logContainer.scrollHeight;
+    
+    // Also push to standard chat messages for user visibility and visual feedback
+    if (user !== 'Hệ thống') {
+        if (response) {
+            if (isReadComment) {
+                addChatMessage('assistant', `[Đọc ${user}]: ${response}`);
+            } else {
+                addChatMessage('assistant', `[Trả lời ${user}]: ${response}`);
+            }
+        } else {
+            addChatMessage('user', `[TikTok Live] ${user}: ${text}`);
+        }
+    }
+}
+
+function handleTikTokLiveEvent(data) {
+    if (data.text_type === 'comment' || data.text_type === 'read_comment') {
+        const isRead = data.text_type === 'read_comment';
+        if (data.status === 'received') {
+            logTikTokEvent(data.user, data.text, '', isRead);
+        } else if (data.status === 'speaking') {
+            // Find and update or add new log item with response
+            logTikTokEvent(data.user, data.text, data.ai_response, isRead);
+        }
+    } else if (data.text_type === 'gift') {
+        if (data.status === 'received') {
+            logTikTokEvent(data.user, `🎁 Tặng quà: ${data.text}`, data.ai_response);
+        }
+    }
+}
+

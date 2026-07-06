@@ -8,13 +8,15 @@ import requests
 import subprocess
 import re
 import json
+import httpx
+import asyncio
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, List
 
 import torch
 import soundfile as sf
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -31,8 +33,56 @@ STATIC_DIR.mkdir(exist_ok=True)
 
 # Port configuration
 PORT = 8888
-VIENEU_TTS_URL = os.getenv("VIENEU_TTS_URL", "http://127.0.0.1:8787")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
+
+# Kokoro Vietnamese configuration
+KOKORO_VOICES = [
+    {"id": "diem_trinh", "name": "Diễm Trinh", "group": "Tiếng Việt"},
+    {"id": "hung_thinh", "name": "Hưng Thịnh", "group": "Tiếng Việt"},
+    {"id": "mai_linh", "name": "Mai Linh", "group": "Tiếng Việt"},
+    {"id": "mai_loan", "name": "Mai Loan", "group": "Tiếng Việt"},
+    {"id": "manh_dung", "name": "Mạnh Dũng", "group": "Tiếng Việt"},
+    {"id": "my_yen", "name": "Mỹ Yến", "group": "Tiếng Việt"},
+    {"id": "ngoc_huyen", "name": "Ngọc Huyền", "group": "Tiếng Việt"},
+    {"id": "phat_tai", "name": "Phát Tài", "group": "Tiếng Việt"},
+    {"id": "thanh_dat", "name": "Thành Đạt", "group": "Tiếng Việt"},
+    {"id": "thuc_trinh", "name": "Thục Trinh", "group": "Tiếng Việt"},
+    {"id": "tuan_ngoc", "name": "Tuấn Ngọc", "group": "Tiếng Việt"},
+    {"id": "storyvert", "name": "storyvert", "group": "Tiếng Việt"},
+    {"id": "duc_an", "name": "Đức An", "group": "Tiếng Việt"},
+    {"id": "duc_duy", "name": "đức duy", "group": "Tiếng Việt"}
+]
+
+KOKORO_VOICE_IDS = {v["id"] for v in KOKORO_VOICES}
+
+_kokoro_tts = None
+_current_kokoro_voice = None
+
+def get_kokoro_tts(voice: str = "diem_trinh"):
+    global _kokoro_tts, _current_kokoro_voice
+    if _kokoro_tts is None:
+        try:
+            from kokoro_vietnamese import KokoroVietnamese
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            logger.info(f"Initializing Kokoro Vietnamese model on {device}...")
+            _kokoro_tts = KokoroVietnamese(device=device, voice=voice)
+            _current_kokoro_voice = voice
+        except Exception as e:
+            logger.error(f"Failed to initialize Kokoro: {e}")
+            raise e
+            
+    if _current_kokoro_voice != voice:
+        try:
+            from kokoro_vietnamese.core import resolve_voicepack_filename, _download_or_resolve, DEFAULT_HF_REPO_ID, DEFAULT_VOICEPACK_FILE
+            logger.info(f"Switching Kokoro voice to {voice}...")
+            voicepack_filename = resolve_voicepack_filename(voice, None)
+            voicepack_path = _download_or_resolve(DEFAULT_HF_REPO_ID, DEFAULT_VOICEPACK_FILE, voicepack_filename)
+            _kokoro_tts.voicepack = torch.load(voicepack_path, map_location='cpu', weights_only=True)
+            _current_kokoro_voice = voice
+        except Exception as e:
+            logger.error(f"Failed to switch Kokoro voice: {e}")
+            
+    return _kokoro_tts
 
 # Load STT model lazily to avoid blocking server start
 stt_pipeline = None
@@ -52,8 +102,8 @@ def get_stt_pipeline():
         logger.info(f"STT model loaded in {time.time() - start_time:.2f} seconds!")
     return stt_pipeline
 
-# Load course documents from study_docs directory
-def load_knowledge_base() -> str:
+# Cache knowledge base documents
+def load_knowledge_base_docs():
     search_paths = [
         BASE_DIR / "study_docs",
         BASE_DIR.parent / "study_docs",
@@ -68,37 +118,429 @@ def load_knowledge_base() -> str:
             
     if not docs_dir:
         logger.warning("study_docs directory not found in standard paths.")
-        return "Không tìm thấy tài liệu hướng dẫn khóa học."
+        return []
         
     logger.info(f"Loading knowledge documents from {docs_dir}...")
-    kb_content = ""
+    docs = []
     # Load in alphabetical order (01 to 10 + dosc.md)
     markdown_files = sorted(docs_dir.glob("*.md"))
     for file_path in markdown_files:
         try:
             content = file_path.read_text(encoding="utf-8")
-            kb_content += f"\n--- BẮT ĐẦU TÀI LIỆU: {file_path.name} ---\n{content}\n--- KẾT THÚC TÀI LIỆU ---\n"
+            docs.append({
+                "name": file_path.name,
+                "content": content
+            })
         except Exception as e:
             logger.error(f"Error reading doc {file_path.name}: {e}")
             
-    return kb_content
+    return docs
 
-# Cache knowledge base content
-KNOWLEDGE_BASE = load_knowledge_base()
+KNOWLEDGE_DOCS = load_knowledge_base_docs()
 
-SYSTEM_PROMPT = f"""Bạn là Trợ lý Giọng nói AI chuyên nghiệp của Vocal Bridge.
-Nhiệm vụ của bạn là giải đáp các câu hỏi của người dùng một cách chính xác dựa trên các TÀI LIỆU KIẾN THỨC về khóa học "Voice for AI Agents and Applications" (Giọng nói cho AI Agent và Ứng dụng) được cung cấp bên dưới.
+def get_relevant_context(prompt: str) -> str:
+    prompt_lower = prompt.lower()
+    words = re.findall(r'\b\w{2,}\b', prompt_lower)
+    if not words:
+        # Fallback to overview
+        overview_doc = next((doc for doc in KNOWLEDGE_DOCS if "overview" in doc["name"]), None)
+        return f"\n--- BẮT ĐẦU TÀI LIỆU: {overview_doc['name']} ---\n{overview_doc['content']}\n--- KẾT THÚC TÀI LIỆU ---\n" if overview_doc else "Không có ngữ cảnh bổ sung."
+        
+    scored_docs = []
+    for doc in KNOWLEDGE_DOCS:
+        content_lower = doc["content"].lower()
+        score = 0
+        for word in words:
+            # Skip common stop words
+            if word in {"để", "có", "một", "ngày", "làm", "việc", "và", "các", "của", "cho", "là", "trong", "những", "với", "này", "được", "khi", "ra", "bạn", "nào", "gì", "tôi", "anh", "em", "nói", "hỏi", "như", "nếu", "thì"}:
+                continue
+            if word in content_lower:
+                score += content_lower.count(word)
+        if score > 0:
+            scored_docs.append((score, doc))
+            
+    scored_docs.sort(key=lambda x: x[0], reverse=True)
+    
+    if not scored_docs:
+        overview_doc = next((doc for doc in KNOWLEDGE_DOCS if "overview" in doc["name"]), None)
+        if overview_doc:
+            return f"\n--- BẮT ĐẦU TÀI LIỆU: {overview_doc['name']} ---\n{overview_doc['content']}\n--- KẾT THÚC TÀI LIỆU ---\n"
+        return "Không có ngữ cảnh bổ sung."
+        
+    # Take at most top 1 best matching document to keep prompt very small
+    top_docs = scored_docs[:1]
+    context = ""
+    for score, doc in top_docs:
+        context += f"\n--- BẮT ĐẦU TÀI LIỆU: {doc['name']} ---\n{doc['content']}\n--- KẾT THÚC TÀI LIỆU ---\n"
+    return context
 
-QUY TẮC PHẢN HỒI (QUAN TRỌNG ĐỂ PHÁT ÂM GIỌNG NÓI):
-1. **Trả lời cực kỳ ngắn gọn, đi thẳng vào ý chính và tự nhiên như đang nói chuyện trực tiếp**. Tránh viết các đoạn văn dài dòng.
-2. **Tuyệt đối KHÔNG sử dụng gạch đầu dòng, danh sách liệt kê số, hoặc ký tự Markdown như *, #, -, `**. Viết thành một hoặc hai câu văn xuôi mạch lạc.
-3. **Tuyệt đối KHÔNG viết các đường dẫn liên kết dưới dạng [tên](url) hay viết url thô**. Nếu cần nhắc đến tên website, chỉ nói tên website bằng chữ thường (ví dụ: vocal bridge chấm a i).
-4. Trả lời bằng tiếng Việt tự nhiên. Nếu có các thuật ngữ tiếng Anh chuyên ngành từ khóa học (ví dụ: "Concierge Architecture", "Vocal Bridge", "Voice in Your App", "Voice for Your Agent", "Voice as a Tool", "latency", "eval-driven"), hãy giữ nguyên hoặc viết ở dạng dễ phát âm.
-5. Chỉ trả lời dựa trên nội dung có trong TÀI LIỆU KIẾN THỨC bên dưới. Không tự bịa đặt thông tin.
+def clean_markdown(text: str) -> str:
+    # Remove bold/italic markup
+    text = text.replace("**", "").replace("__", "").replace("*", "").replace("_", "")
+    # Remove bullet points and headers
+    text = re.sub(r'^\s*[-+*]\s+', '', text, flags=re.MULTILINE)
+    text = re.sub(r'^#+\s+', '', text, flags=re.MULTILINE)
+    # Remove markdown link annotations [text](url) -> text
+    text = re.sub(r'\[([^\]]+)\]\([^\)]+\)', r'\1', text)
+    # Remove raw URL references
+    text = re.sub(r'https?://\S+', '', text)
+    return text
+
+def get_system_prompt(prompt: str) -> str:
+    context = clean_markdown(get_relevant_context(prompt))
+    return f"""Bạn là Trợ lý Giọng nói AI siêu ngắn gọn, thân thiện và tự nhiên của Vocal Bridge.
+Nhiệm vụ của bạn là trò chuyện và trả lời câu hỏi của người dùng dựa trên tài liệu kiến thức bên dưới.
+
+QUY TẮC BẮT BUỘC ĐỂ ĐẢM BẢO TỐC ĐỘ VÀ GIỌNG NÓI TỰ NHIÊN:
+1. SIÊU NGẮN GỌN (BẮT BUỘC): Trả lời tối đa 1 đến 2 câu ngắn (không quá 15-20 từ) để tư duy nhanh và giảm độ trễ tối đa.
+2. VĂN NÓI TỰ NHIÊN (CỰC KỲ QUAN TRỌNG): Sử dụng văn phong giao tiếp nói hàng ngày, lịch sự và ấm áp. Tránh nói cộc lốc hoặc dùng văn viết khô khan.
+3. THÊM TỪ ĐƯA ĐẨY & KÍNH NGỮ: Sử dụng linh hoạt các từ cuối câu như "nhé anh", "nha anh", "ạ", "đó ạ", "nhỉ", "không ạ?", "nha" để câu nói mềm mại, giống người thật đang nói chuyện.
+4. KHÔNG DÙNG MARKDOWN: Tuyệt đối không dùng gạch đầu dòng, dấu sao, dấu thăng, danh sách số. Chỉ viết chữ thuần túy.
+5. KHÔNG DÙNG EMOJI: Không dùng bất kỳ biểu tượng cảm xúc nào.
+6. CÂU ĐẦU TIÊN SIÊU NGẮN: Luôn bắt đầu bằng câu mở đầu siêu ngắn 2-3 từ (ví dụ: "Dạ vâng.", "Dạ.", "Dạ em nghe.") kết thúc bằng dấu chấm trước khi nói tiếp.
+7. KHÔNG CHÈN BIỂU CẢM: Không viết các biểu cảm dạng chữ trong ngoặc như [cười], [thở dài].
+8. HỘI THOẠI XÃ GIAO: Nếu người dùng chào hỏi, cảm ơn, tạm biệt hoặc nói chuyện xã giao, hãy phản hồi lại một cách ngắn gọn, ấm áp (ví dụ: "Dạ em chào anh ạ.", "Dạ em nghe đây anh."), tuyệt đối KHÔNG tự ý lôi kiến thức từ tài liệu vào khi không được hỏi.
+
+Ví dụ hội thoại mẫu:
+User: xin chào
+Assistant: Dạ em nghe. Em có thể hỗ trợ gì cho anh hôm nay nha?
+
+User: Vocal Bridge là gì?
+Assistant: Dạ vâng. Đó là giải pháp Concierge Architecture giúp tối ưu độ trễ ứng dụng giọng nói đó anh.
+
+User: Khóa học này dạy gì?
+Assistant: Dạ. Khóa học hướng dẫn mình xây dựng trợ lý giọng nói tiếng Việt tốc độ cao nhé anh.
+
+User: bạn muốn nghe thêm về cuộc sống của họ?
+Assistant: Dạ được chứ. Anh có muốn nghe thêm về cuộc sống của họ không ạ?
 
 TÀI LIỆU KIẾN THỨC KHÓA HỌC:
-{KNOWLEDGE_BASE}
+{context}
 """
+
+SYSTEM_PROMPT = get_system_prompt("")
+
+# --- TÍCH HỢP TIKTOK LIVE ---
+try:
+    from TikTokLive import TikTokLiveClient
+    from TikTokLive.events import ConnectEvent, CommentEvent, GiftEvent
+    tiktok_lib_available = True
+except ImportError:
+    tiktok_lib_available = False
+    logger.warning("Thư viện TikTokLive chưa được cài đặt hoặc có lỗi import.")
+
+# WebSocket Connection Manager
+class ConnectionManager:
+    def __init__(self):
+        self.active_connections: List[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections.append(websocket)
+
+    def disconnect(self, websocket: WebSocket):
+        if websocket in self.active_connections:
+            self.active_connections.remove(websocket)
+
+    async def broadcast(self, message: dict):
+        for connection in self.active_connections:
+            try:
+                await connection.send_json(message)
+            except Exception:
+                pass
+
+manager = ConnectionManager()
+
+# Trạng thái kết nối TikTok Live toàn cục
+tiktok_connected = False
+tiktok_username = ""
+tiktok_respond_all = False
+tiktok_read_comments = False
+tiktok_task = None
+tiktok_client = None
+connected_at_ms = 0
+audio_queue = asyncio.PriorityQueue()
+
+# Danh sách từ cấm viết thường để lọc bình luận nhạy cảm
+BANNED_KEYWORDS = [
+    "đm", "đệt", "đéo", "đĩ", "clgt", "vcl", "vãi", "cứt", "súc vật", "chó đẻ",
+    "phản động", "biểu tình", "bạo động", "đảo chính", "chính trị", "nhà nước", "đảng", "bác hồ"
+]
+
+def sanitize_comment(text: str) -> tuple[bool, str]:
+    """
+    Kiểm tra bình luận xem có chứa từ cấm không.
+    Trả về (is_safe, message)
+    """
+    text_lower = text.lower()
+    for word in BANNED_KEYWORDS:
+        if word in text_lower:
+            return False, f"Bình luận chứa từ nhạy cảm: {word}"
+    return True, text
+
+# Gộp quà tặng tránh spam âm thanh
+gift_buffer = {}  # key: (user_name, gift_name) -> value: {"count": int, "task": asyncio.Task}
+gift_lock = asyncio.Lock()
+
+async def flush_gift_buffer(user_name: str, gift_name: str):
+    # Đợi 2 giây để gộp các quà tặng tiếp theo nếu có
+    await asyncio.sleep(2.0)
+    async with gift_lock:
+        key = (user_name, gift_name)
+        if key in gift_buffer:
+            info = gift_buffer.pop(key)
+            total_count = info["count"]
+            thank_you_text = f"Cảm ơn {user_name} đã tặng {total_count} {gift_name} nha!"
+            logger.info(f"Gộp quà thành công: {thank_you_text}")
+            
+            # Gửi lên Web UI
+            await manager.broadcast({
+                "type": "event",
+                "text_type": "gift",
+                "user": user_name,
+                "text": f"Tặng {total_count} {gift_name}",
+                "ai_response": thank_you_text,
+                "status": "received"
+            })
+            
+            await audio_queue.put((1, "gift", thank_you_text, user_name))
+
+
+async def play_audio_linux(file_path: str):
+    """
+    Phát file audio WAV trên Linux bằng paplay hoặc aplay mà không gây block loop.
+    """
+    path = Path(file_path)
+    if not path.exists():
+        logger.error(f"Không tìm thấy file âm thanh tại: {file_path}")
+        return
+
+    logger.info(f"Đang phát âm thanh: {file_path}")
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "paplay", str(path),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL
+        )
+        await process.wait()
+    except FileNotFoundError:
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "aplay", str(path),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
+            )
+            await process.wait()
+        except Exception as e:
+            logger.error(f"Lỗi khi chạy lệnh aplay: {e}")
+    except Exception as e:
+        logger.error(f"Lỗi khi phát nhạc qua paplay: {e}")
+
+async def audio_worker_server():
+    """
+    Hàng đợi phát âm thanh để đảm bảo tuần tự, không bị đè âm thanh.
+    """
+    logger.info("Khởi động Audio Worker Server thành công.")
+    while True:
+        try:
+            priority, text_type, text, username = await audio_queue.get()
+            logger.info(f"Đang xử lý task [{text_type}] từ [{username}] (Độ ưu tiên {priority}): {text}")
+            
+            # Nếu đã ngắt kết nối TikTok, bỏ qua mọi comment/gift còn tồn đọng trong queue
+            if text_type in ("comment", "read_comment", "gift") and not tiktok_connected:
+                logger.info(f"Bỏ qua task [{text_type}] từ {username} vì đã ngắt kết nối TikTok.")
+                audio_queue.task_done()
+                continue
+                
+            # Nếu tắt trả lời mọi comment, bỏ qua xử lý các comment đang đợi trong queue
+            if text_type == "comment" and not tiktok_respond_all:
+                logger.info(f"Bỏ qua comment '{text}' từ {username} vì đã tắt tính năng trả lời mọi comment.")
+                audio_queue.task_done()
+                continue
+                
+            # Nếu tắt đọc mọi comment, bỏ qua xử lý các task đọc đang đợi trong queue
+            if text_type == "read_comment" and not tiktok_read_comments:
+                logger.info(f"Bỏ qua đọc comment '{text}' từ {username} vì đã tắt tính năng đọc comment.")
+                audio_queue.task_done()
+                continue
+                
+            speak_text = text
+            if text_type == "comment":
+                try:
+                    # Gọi trực tiếp LLM trong server
+                    async with httpx.AsyncClient(timeout=45.0) as client:
+                        r = await client.post(f"http://127.0.0.1:{PORT}/api/respond", json={
+                            "prompt": text,
+                            "history": []
+                        })
+                        if r.status_code == 200:
+                            speak_text = r.json().get("response", "")
+                            logger.info(f"AI phản hồi comment: {speak_text}")
+                        else:
+                            speak_text = ""
+                except Exception as e:
+                    logger.error(f"Lỗi khi hỏi LLM: {e}")
+                    speak_text = ""
+            elif text_type == "read_comment":
+                speak_text = f"{username} bình luận: {text}"
+                logger.info(f"AI đọc comment: {speak_text}")
+                    
+            if speak_text:
+                try:
+                    # Tạo giọng đọc qua Kokoro
+                    async with httpx.AsyncClient(timeout=30.0) as client:
+                        r = await client.post(f"http://127.0.0.1:{PORT}/api/tts", json={
+                            "text": speak_text,
+                            "voice_id": "diem_trinh",
+                            "temperature": 0.8
+                        })
+                        if r.status_code == 200:
+                            audio_url = r.json().get("audio_url", "")
+                            if "cached_" in audio_url:
+                                parts = audio_url.split("cached_")
+                                if len(parts) > 1:
+                                    hash_val = parts[1].split(".wav")[0]
+                                    local_wav = CACHE_DIR / f"{hash_val}.wav"
+                                    
+                                    # Gửi sự kiện AI đang nói lên giao diện
+                                    await manager.broadcast({
+                                        "type": "event",
+                                        "text_type": text_type,
+                                        "user": username,
+                                        "text": text,
+                                        "ai_response": speak_text,
+                                        "status": "speaking"
+                                    })
+                                    
+                                    await play_audio_linux(str(local_wav))
+                                    
+                                    # Gửi sự kiện AI nói xong
+                                    await manager.broadcast({
+                                        "type": "event",
+                                        "text_type": text_type,
+                                        "user": username,
+                                        "text": text,
+                                        "ai_response": speak_text,
+                                        "status": "done"
+                                    })
+                except Exception as e:
+                    logger.error(f"Lỗi tạo TTS/phát: {e}")
+                    
+            audio_queue.task_done()
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.error(f"Lỗi trong Audio Worker: {e}")
+            await asyncio.sleep(1)
+
+async def run_tiktok_client(username: str):
+    global tiktok_client, tiktok_connected, connected_at_ms
+    
+    if not tiktok_lib_available:
+        logger.error("Không thể chạy vì thiếu thư viện TikTokLive.")
+        return
+        
+    try:
+        tiktok_client = TikTokLiveClient(unique_id=username)
+        connected_at_ms = int(time.time() * 1000)
+        
+        @tiktok_client.on(ConnectEvent)
+        async def on_connect(event: ConnectEvent):
+            global connected_at_ms
+            connected_at_ms = int(time.time() * 1000)
+            logger.info(f"Đã kết nối tới TikTok Live: {event.unique_id}")
+            await manager.broadcast({
+                "type": "log",
+                "message": f"Đã kết nối thành công tới phòng Live của {event.unique_id}"
+            })
+            await audio_queue.put((1, "system", "Đã kết nối thành công với TikTok Live của anh nhé!", "Hệ thống"))
+            
+        @tiktok_client.on(CommentEvent)
+        async def on_comment(event: CommentEvent):
+            if event.common.create_time < connected_at_ms:
+                return
+                
+            comment_text = event.comment.strip()
+            user_name = event.user.nickname
+            
+            logger.info(f"Nhận comment từ {user_name}: {comment_text}")
+            
+            # Kiểm tra từ cấm nhạy cảm (Moderation)
+            is_safe, check_msg = sanitize_comment(comment_text)
+            if not is_safe:
+                logger.warning(f"Bình luận từ {user_name} bị bỏ qua do từ nhạy cảm: {comment_text} ({check_msg})")
+                await manager.broadcast({
+                    "type": "log",
+                    "message": f"Bỏ qua bình luận nhạy cảm từ {user_name}: {comment_text}"
+                })
+                return
+            
+            # Gửi lên Web UI
+            current_type = "comment"
+            if not tiktok_respond_all and tiktok_read_comments:
+                current_type = "read_comment"
+                
+            await manager.broadcast({
+                "type": "event",
+                "text_type": current_type,
+                "user": user_name,
+                "text": comment_text,
+                "ai_response": "",
+                "status": "received"
+            })
+            
+            if tiktok_respond_all:
+                await audio_queue.put((2, "comment", comment_text, user_name))
+            elif tiktok_read_comments:
+                await audio_queue.put((2, "read_comment", comment_text, user_name))
+                
+        @tiktok_client.on(GiftEvent)
+        async def on_gift(event: GiftEvent):
+            if not event.streaking:
+                gift_name = event.gift.name
+                user_name = event.user.nickname
+                repeat_count = event.repeat_count
+                
+                logger.info(f"Nhận quà từ {user_name}: {gift_name} x {repeat_count} (Bắt đầu gộp)")
+                
+                # Gộp quà tặng bằng Lock
+                async with gift_lock:
+                    key = (user_name, gift_name)
+                    if key in gift_buffer:
+                        gift_buffer[key]["count"] += repeat_count
+                    else:
+                        gift_buffer[key] = {
+                            "count": repeat_count,
+                            "task": asyncio.create_task(flush_gift_buffer(user_name, gift_name))
+                        }
+                
+        logger.info(f"Bắt đầu kết nối TikTok Live Client cho {username}...")
+        await tiktok_client.start()
+        
+    except asyncio.CancelledError:
+        logger.info("Đã hủy task TikTok Live Client.")
+    except Exception as e:
+        logger.error(f"Lỗi khi chạy TikTok Live Client: {e}")
+        await manager.broadcast({
+            "type": "log",
+            "message": f"Mất kết nối Live: {str(e)}"
+        })
+        # Reset trạng thái kết nối
+        tiktok_connected = False
+        while not audio_queue.empty():
+            try:
+                audio_queue.get_nowait()
+                audio_queue.task_done()
+            except (asyncio.QueueEmpty, ValueError):
+                break
+        await manager.broadcast({
+            "type": "status",
+            "connected": False,
+            "username": "",
+            "respond_all": False,
+            "read_comments": False
+        })
+
 
 class RespondRequest(BaseModel):
     prompt: str
@@ -106,7 +548,7 @@ class RespondRequest(BaseModel):
 
 class TTSProxyRequest(BaseModel):
     text: str
-    voice_id: Optional[str] = "Bình An"
+    voice_id: Optional[str] = "diem_trinh"
     temperature: float = 0.8
     top_k: int = 25
     top_p: float = 0.95
@@ -135,12 +577,11 @@ def health():
     except Exception:
         pass
 
-    # Check VieNeu status
-    vieneu_ok = False
+    # Check Kokoro status
+    kokoro_ok = False
     try:
-        r = requests.get(f"{VIENEU_TTS_URL}/health", timeout=2)
-        if r.status_code == 200:
-            vieneu_ok = True
+        import kokoro_vietnamese
+        kokoro_ok = True
     except Exception:
         pass
 
@@ -151,33 +592,14 @@ def health():
         "stt_device": stt_device,
         "ollama_connected": ollama_ok,
         "ollama_models": ollama_models,
-        "vieneu_connected": vieneu_ok,
-        "vieneu_url": VIENEU_TTS_URL,
-        "kb_loaded": len(KNOWLEDGE_BASE) > 100,
-        "kb_size_chars": len(KNOWLEDGE_BASE)
+        "kokoro_connected": kokoro_ok,
+        "kb_loaded": len(KNOWLEDGE_DOCS) > 0,
+        "kb_size_chars": sum(len(d["content"]) for d in KNOWLEDGE_DOCS)
     }
 
 @app.get("/api/voices")
 def get_voices():
-    # Fetch voices from VieNeu server, fallback to default list if offline
-    try:
-        r = requests.get(f"{VIENEU_TTS_URL}/voices", timeout=2)
-        if r.status_code == 200:
-            return r.json()
-    except Exception as e:
-        logger.warning(f"Failed to fetch voices from VieNeu: {e}. Returning fallbacks.")
-        
-    return {
-        "voices": [
-            {"id": "Bình An", "name": "Bình An (Nam miền Bắc)", "group": "VieNeu"},
-            {"id": "Ngọc Linh", "name": "Ngọc Linh (Nữ miền Bắc)", "group": "VieNeu"},
-            {"id": "Phương Nam", "name": "Phương Nam (Nam miền Nam)", "group": "VieNeu"},
-            {"id": "Xuân Vĩnh", "name": "Xuân Vĩnh (Nam miền Trung)", "group": "VieNeu"},
-            {"id": "Minh Quang", "name": "Minh Quang (Nam trầm)", "group": "VieNeu"},
-            {"id": "Mai Vy", "name": "Mai Vy (Nữ trẻ)", "group": "VieNeu"},
-            {"id": "Thu Dung", "name": "Thu Dung (Nữ miền Nam)", "group": "VieNeu"}
-        ]
-    }
+    return {"voices": KOKORO_VOICES}
 
 @app.post("/api/transcribe")
 async def transcribe(file: UploadFile = File(...)):
@@ -223,7 +645,7 @@ def respond(req: RespondRequest):
         chat_url = f"{OLLAMA_URL}/api/chat"
         
         # Build chat messages structure
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        messages = [{"role": "system", "content": get_system_prompt(req.prompt)}]
         
         # Add history (limit to last 6 turns to keep context window small)
         recent_history = req.history[-6:] if req.history else []
@@ -243,6 +665,7 @@ def respond(req: RespondRequest):
             "options": {
                 "temperature": 0.3,  # Keep it highly factual to documents
                 "top_p": 0.9,
+                "num_ctx": 2048,
             }
         }
         
@@ -265,6 +688,9 @@ def respond(req: RespondRequest):
             # Replace double newlines with single spaces to keep it one stream of voice
             response_text = re.sub(r'\n+', ' ', response_text)
             
+            # Remove emojis (characters above U+FFFF and symbols in the U+2600-U+27BF range)
+            response_text = "".join(c for c in response_text if ord(c) < 0x10000 and not (0x2600 <= ord(c) <= 0x27BF))
+            
             logger.info(f"Gemma response ({time.time() - start_time:.2f}s): {response_text}")
             return {"response": response_text}
         else:
@@ -281,10 +707,10 @@ def respond(req: RespondRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/respond/stream")
-def respond_stream(req: RespondRequest):
+async def respond_stream(req: RespondRequest, request: Request):
     try:
         chat_url = f"{OLLAMA_URL}/api/chat"
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        messages = [{"role": "system", "content": get_system_prompt(req.prompt)}]
         
         recent_history = req.history[-6:] if req.history else []
         for turn in recent_history:
@@ -302,22 +728,30 @@ def respond_stream(req: RespondRequest):
             "options": {
                 "temperature": 0.3,
                 "top_p": 0.9,
+                "num_ctx": 2048,
             }
         }
         
         logger.info(f"Streaming prompt to Gemma 2 2B: {req.prompt}")
         
-        def event_generator():
-            r = requests.post(chat_url, json=payload, stream=True)
-            for line in r.iter_lines():
-                if line:
-                    try:
-                        chunk = json.loads(line.decode('utf-8'))
-                        content = chunk.get("message", {}).get("content", "")
-                        if content:
-                            yield content
-                    except Exception as parse_err:
-                        logger.error(f"Error parsing Ollama stream chunk: {parse_err}")
+        async def event_generator():
+            try:
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    async with client.stream("POST", chat_url, json=payload) as r:
+                        async for line in r.aiter_lines():
+                            if await request.is_disconnected():
+                                logger.info("Client disconnected, aborting Ollama stream.")
+                                break
+                            if line:
+                                try:
+                                    chunk = json.loads(line)
+                                    content = chunk.get("message", {}).get("content", "")
+                                    if content:
+                                        yield content
+                                except Exception as parse_err:
+                                    logger.error(f"Error parsing Ollama stream chunk: {parse_err}")
+            except Exception as stream_err:
+                logger.error(f"Stream generation error: {stream_err}")
                         
         return StreamingResponse(event_generator(), media_type="text/plain")
         
@@ -330,7 +764,7 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 @app.post("/api/tts")
 def tts_proxy(req: TTSProxyRequest):
-    # Proxy request to VieNeu TTS server with local file caching
+    # Synthesize speech using Kokoro Vietnamese with local file caching
     try:
         # Generate unique hash key based on parameters
         import hashlib
@@ -349,58 +783,29 @@ def tts_proxy(req: TTSProxyRequest):
             except Exception as e:
                 logger.error(f"Error reading TTS cache file: {e}")
                 
-        # Cache miss - request from VieNeu TTS server
-        logger.info(f"TTS Cache miss for text: {req.text[:50]}... Requesting from VieNeu")
-        payload = {
-            "text": req.text,
-            "voice_id": req.voice_id,
-            "device": "auto",
-            "batch_size": 32,
-            "max_chars_per_chunk": 800,
-            "crossfade_ms": 50,
-            "temperature": req.temperature,
-            "top_k": req.top_k,
-            "top_p": req.top_p,
-            "repetition_penalty": req.repetition_penalty
+        # Cache miss - generate with Kokoro
+        voice_id = req.voice_id if req.voice_id in KOKORO_VOICE_IDS else "diem_trinh"
+        logger.info(f"TTS Cache miss for text: {req.text[:50]}... Generating with Kokoro (Voice: {voice_id})")
+        
+        kokoro_instance = get_kokoro_tts(voice_id)
+        audio_np, _ = kokoro_instance.synthesize(req.text)
+        
+        import soundfile as sf
+        sf.write(str(wav_path), audio_np, 24000)
+        
+        proxy_url = f"/api/audio/cached_{hash_val}.wav"
+        result = {
+            "audio_url": proxy_url,
+            "filename": f"cached_{hash_val}.wav"
         }
         
-        r = requests.post(f"{VIENEU_TTS_URL}/tts", json=payload)
-        if r.status_code == 200:
-            vieneu_data = r.json()
-            filename = vieneu_data.get("filename")
+        with open(json_path, "w", encoding='utf-8') as f:
+            json.dump(result, f, ensure_ascii=False)
             
-            # Fetch the actual wav audio file from VieNeu and save it locally
-            audio_response = requests.get(f"{VIENEU_TTS_URL}/audio/{filename}")
-            if audio_response.status_code == 200:
-                with open(wav_path, "wb") as f:
-                    f.write(audio_response.content)
-                    
-                # Prepare response pointing to our local cached endpoint
-                proxy_url = f"/api/audio/cached_{hash_val}.wav"
-                result = {
-                    "audio_url": proxy_url,
-                    "filename": f"cached_{hash_val}.wav"
-                }
-                
-                # Save metadata to cache json
-                with open(json_path, "w", encoding='utf-8') as f:
-                    json.dump(result, f, ensure_ascii=False)
-                    
-                return result
-            else:
-                logger.error(f"Failed to fetch audio from VieNeu for caching: {audio_response.status_code}")
-                # Fallback to direct proxy url if download fails
-                vieneu_data["audio_url"] = f"/api/audio/{filename}"
-                return vieneu_data
-        else:
-            logger.error(f"VieNeu TTS returned error status {r.status_code}: {r.text}")
-            raise HTTPException(status_code=520, detail=f"VieNeu TTS server returned: {r.text}")
+        return result
             
-    except requests.exceptions.RequestException as e:
-        logger.error(f"VieNeu TTS server is offline: {e}")
-        raise HTTPException(status_code=503, detail="Hệ thống phát âm tiếng Việt VieNeu-TTS hiện đang ngoại tuyến.")
     except Exception as e:
-        logger.error(f"TTS Proxy error: {e}")
+        logger.error(f"TTS Synthesis error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/audio/cached_{hash_val}.wav")
@@ -411,22 +816,185 @@ def get_cached_audio(hash_val: str):
         return FileResponse(wav_path, media_type="audio/wav")
     raise HTTPException(status_code=404, detail="Cached audio not found")
 
-@app.get("/api/audio/{filename}")
-def get_audio_proxy(filename: str):
-    # Fetch audio file from VieNeu server and stream it back (fallback for non-cached or direct access)
-    url = f"{VIENEU_TTS_URL}/audio/{filename}"
+# --- TÍCH HỢP TIKTOK ENDPOINTS ---
+
+class KeywordRequest(BaseModel):
+    keyword: str
+
+@app.get("/api/tiktok/keywords")
+def get_keywords():
+    return {"keywords": BANNED_KEYWORDS}
+
+@app.post("/api/tiktok/keywords")
+def add_keyword(req: KeywordRequest):
+    kw = req.keyword.strip().lower()
+    if kw and kw not in BANNED_KEYWORDS:
+        BANNED_KEYWORDS.append(kw)
+    return {"keywords": BANNED_KEYWORDS}
+
+@app.post("/api/tiktok/keywords/remove")
+def remove_keyword(req: KeywordRequest):
+    kw = req.keyword.strip().lower()
+    if kw in BANNED_KEYWORDS:
+        BANNED_KEYWORDS.remove(kw)
+    return {"keywords": BANNED_KEYWORDS}
+
+
+class TikTokConnectRequest(BaseModel):
+    username: str
+    respond_all: bool = False
+    read_comments: bool = False
+
+@app.websocket("/api/tiktok/ws")
+async def tiktok_ws_endpoint(websocket: WebSocket):
+    await manager.connect(websocket)
     try:
-        r = requests.get(url, stream=True)
-        if r.status_code == 200:
-            return StreamingResponse(
-                r.iter_content(chunk_size=4096),
-                media_type="audio/wav"
-            )
-        else:
-            raise HTTPException(status_code=404, detail="Audio file not found on TTS server")
+        # Gửi trạng thái hiện tại ngay khi kết nối
+        await websocket.send_json({
+            "type": "status",
+            "connected": tiktok_connected,
+            "username": tiktok_username,
+            "respond_all": tiktok_respond_all,
+            "read_comments": tiktok_read_comments
+        })
+        while True:
+            # Giữ kết nối mở
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
+
+@app.post("/api/tiktok/connect")
+async def tiktok_connect(req: TikTokConnectRequest):
+    global tiktok_connected, tiktok_username, tiktok_respond_all, tiktok_read_comments, tiktok_task, tiktok_client
+    
+    if not tiktok_lib_available:
+        raise HTTPException(status_code=500, detail="Thư viện TikTokLive không khả dụng trên server.")
+        
+    if tiktok_connected:
+        return {"status": "success", "message": "Đã kết nối rồi."}
+        
+    username = req.username.strip()
+    if not username:
+        raise HTTPException(status_code=400, detail="Username không được để trống.")
+        
+    if not username.startswith("@"):
+        username = f"@{username}"
+        
+    tiktok_username = username
+    tiktok_respond_all = req.respond_all
+    tiktok_read_comments = req.read_comments
+    
+    try:
+        # Khởi chạy trong background task
+        tiktok_task = asyncio.create_task(run_tiktok_client(username))
+        tiktok_connected = True
+        
+        # Đồng bộ trạng thái lên Web UI
+        await manager.broadcast({
+            "type": "status",
+            "connected": True,
+            "username": username,
+            "respond_all": req.respond_all,
+            "read_comments": req.read_comments
+        })
+        
+        return {"status": "success", "message": f"Bắt đầu kết nối tới {username}"}
     except Exception as e:
-        logger.error(f"Error proxying audio file: {e}")
+        logger.error(f"Lỗi khởi chạy TikTok Client: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/tiktok/disconnect")
+async def tiktok_disconnect():
+    global tiktok_connected, tiktok_username, tiktok_respond_all, tiktok_read_comments, tiktok_task, tiktok_client
+    
+    if not tiktok_connected:
+        return {"status": "success", "message": "Chưa kết nối."}
+        
+    try:
+        if tiktok_client:
+            await tiktok_client.disconnect()
+        if tiktok_task:
+            tiktok_task.cancel()
+            try:
+                await tiktok_task
+            except asyncio.CancelledError:
+                pass
+    except Exception as e:
+        logger.error(f"Lỗi khi ngắt kết nối TikTok: {e}")
+        
+    tiktok_connected = False
+    tiktok_username = ""
+    tiktok_respond_all = False
+    tiktok_read_comments = False
+    tiktok_task = None
+    tiktok_client = None
+    
+    # Giải phóng và xóa hàng đợi âm thanh của TikTok
+    while not audio_queue.empty():
+        try:
+            audio_queue.get_nowait()
+            audio_queue.task_done()
+        except (asyncio.QueueEmpty, ValueError):
+            break
+    
+    # Đồng bộ trạng thái lên Web UI
+    await manager.broadcast({
+        "type": "status",
+        "connected": False,
+        "username": "",
+        "respond_all": False,
+        "read_comments": False
+    })
+    
+    return {"status": "success", "message": "Đã ngắt kết nối TikTok Live."}
+
+class RespondAllRequest(BaseModel):
+    respond_all: bool
+
+@app.post("/api/tiktok/respond_all")
+async def toggle_respond_all(req: RespondAllRequest):
+    global tiktok_respond_all
+    tiktok_respond_all = req.respond_all
+    logger.info(f"Cập nhật trạng thái trả lời cmt realtime: {tiktok_respond_all}")
+    
+    # Đồng bộ trạng thái mới lên Web UI qua WebSocket
+    await manager.broadcast({
+        "type": "status",
+        "connected": tiktok_connected,
+        "username": tiktok_username,
+        "respond_all": tiktok_respond_all,
+        "read_comments": tiktok_read_comments
+    })
+    
+    status_str = "Bật" if tiktok_respond_all else "Tắt"
+    return {"status": "success", "message": f"Đã {status_str.lower()} tính năng trả lời mọi comment."}
+
+class ReadCommentsRequest(BaseModel):
+    read_comments: bool
+
+@app.post("/api/tiktok/read_comments")
+async def toggle_read_comments(req: ReadCommentsRequest):
+    global tiktok_read_comments
+    tiktok_read_comments = req.read_comments
+    logger.info(f"Cập nhật trạng thái đọc cmt realtime: {tiktok_read_comments}")
+    
+    # Đồng bộ trạng thái mới lên Web UI qua WebSocket
+    await manager.broadcast({
+        "type": "status",
+        "connected": tiktok_connected,
+        "username": tiktok_username,
+        "respond_all": tiktok_respond_all,
+        "read_comments": tiktok_read_comments
+    })
+    
+    status_str = "Bật" if tiktok_read_comments else "Tắt"
+    return {"status": "success", "message": f"Đã {status_str.lower()} tính năng đọc mọi comment."}
+
+@app.on_event("startup")
+async def startup_event():
+    # Khởi chạy worker xử lý hàng đợi âm thanh
+    asyncio.create_task(audio_worker_server())
+    logger.info("Đã đăng ký và chạy Audio Worker Server ngầm.")
 
 # Mount static files (this hosts index.html, style.css, app.js)
 if STATIC_DIR.exists():

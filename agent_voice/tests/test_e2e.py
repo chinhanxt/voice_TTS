@@ -31,7 +31,7 @@ def run_e2e_test():
         # 1. Verify Page Title
         title = page.title()
         print(f"Page title: '{title}'")
-        assert "GrokVoice VN" in title, f"Title mismatch: {title}"
+        assert "AI Voice Agent" in title, f"Title mismatch: {title}"
         
         # 2. Check Connection Status Pills (wait for them to load and check classes)
         print("Checking server status indicators...")
@@ -49,7 +49,7 @@ def run_e2e_test():
         
         assert "online" in status_stt, "STT server offline"
         assert "online" in status_llm, "LLM (Ollama) offline"
-        assert "online" in status_tts, "TTS (VieNeu) offline"
+        assert "online" in status_tts, "TTS (Kokoro) offline"
         print("✅ All connection checks passed!")
         
         # 3. Check Voices Dropdown
@@ -61,11 +61,11 @@ def run_e2e_test():
         assert len(options) > 0, "No voices populated"
         
         # 4. Trigger Quick Question Click
-        question = "Vocal Bridge là gì và giải quyết vấn đề gì?"
+        question = "Lời khuyên để có một ngày làm việc hiệu quả?"
         print(f"Clicking quick ask button for: '{question}'...")
         
         # Locate the button by text
-        ask_btn = page.locator(f"button.quick-ask-btn:has-text('Vocal Bridge là gì')")
+        ask_btn = page.locator("button.quick-ask-btn:has-text('Lời khuyên ngày mới')")
         ask_btn.click()
         
         try:
@@ -90,13 +90,53 @@ def run_e2e_test():
             # Verify user message content
             user_msg = page.locator(".chat-messages-container > .chat-message:nth-child(2) .msg-bubble p").inner_text()
             print(f"User message: '{user_msg}'")
-            assert question in user_msg, f"Expected user question to match, got: {user_msg}"
+            assert "hiệu quả" in user_msg, f"Expected user question to contain 'hiệu quả', got: {user_msg}"
             
             # Verify assistant response content
             assistant_msg = assistant_bubble.inner_text()
             print(f"Assistant response: '{assistant_msg[:120]}...'")
             assert len(assistant_msg) > 10, "Assistant response is too short"
             print("✅ Message flows verified!")
+            
+            # 6b. Verify Filler Toggle Off Behavior
+            print("Testing Filler Toggle OFF...")
+            # Click the filler toggle checkbox to turn it off
+            filler_checkbox = page.locator("#filler-toggle")
+            assert filler_checkbox.is_checked(), "Filler toggle should be default checked"
+            page.evaluate("document.getElementById('filler-toggle').checked = false; document.getElementById('filler-toggle').dispatchEvent(new Event('change'));")
+            assert not filler_checkbox.is_checked(), "Filler toggle failed to uncheck"
+            
+            # Click another suggestion button
+            question_2 = "Làm sao để cân bằng giữa cuộc sống và công việc?"
+            print(f"Clicking quick ask button with filler OFF: '{question_2}'...")
+            ask_btn_2 = page.locator("button.quick-ask-btn:has-text('Cân bằng cuộc sống')")
+            ask_btn_2.click()
+            
+            # The new user message is index 4, new Assistant reply is index 5
+            # We wait for the assistant reply bubble (5th child) to appear upon streaming start
+            print("Waiting for direct assistant response bubble to appear...")
+            page.wait_for_selector(".chat-messages-container > .chat-message:nth-child(5)", timeout=30000)
+            assistant_bubble_2 = page.locator(".chat-messages-container > .chat-message:nth-child(5) .msg-bubble p")
+            initial_text = assistant_bubble_2.inner_text()
+            print(f"Assistant initial text (filler OFF): '{initial_text}'")
+            # It should contain "Trợ lý:" and NOT contain "Đang xử lý"
+            assert "Trợ lý:" in initial_text, f"Assistant bubble should start with Trợ lý: {initial_text}"
+            assert "Đang xử lý" not in initial_text, f"Should not show placeholder when filler is OFF: {initial_text}"
+            
+            # Wait for the background response to complete (contains "Trợ lý:")
+            print("Waiting for response to complete with filler OFF...")
+            page.wait_for_function(
+                "el => el.innerText.includes('Trợ lý:') && el.innerText.length > 20",
+                arg=assistant_bubble_2.element_handle(),
+                timeout=90000
+            )
+            final_text = assistant_bubble_2.inner_text()
+            print(f"Assistant final text (filler OFF): '{final_text[:120]}...'")
+            assert len(final_text) > 10, "Assistant response is too short"
+            print("✅ Filler toggle OFF behavior verified successfully!")
+            
+            # Restore the toggle for subsequent tests
+            page.evaluate("document.getElementById('filler-toggle').checked = true; document.getElementById('filler-toggle').dispatchEvent(new Event('change'));")
             
             # 7. Take Screenshot of E2E verification
             print(f"Saving screenshot to {SCREENSHOT_PATH}...")

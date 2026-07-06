@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GrokVoice VN - AI Voice Agent</title>
+    <title>Agent_Voice_chinhan - AI Voice Agent</title>
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -11,14 +11,19 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div class="glow-bg"></div>
     
     <div class="app-container">
         <!-- Header -->
         <header>
             <div class="brand">
-                <span class="grok-logo">G</span>
-                <h1>GrokVoice <span class="accent-text">VN</span></h1>
+                <span class="grok-logo">A</span>
+                <h1>Agent_Voice_<span class="accent-text">chinhan</span></h1>
+            </div>
+
+            <!-- Tab Navigation -->
+            <div class="tab-navigation">
+                <button class="tab-btn active" data-tab="agent">🎙️ Thử Nghiệm Giọng Nói</button>
+                <button class="tab-btn" data-tab="tiktok">📱 Tương Tác TikTok Live</button>
             </div>
             
             <!-- Connection Status Indicators -->
@@ -30,105 +35,176 @@
                     <span class="status-dot"></span> LLM (Gemma 2)
                 </div>
                 <div class="status-indicator" id="status-tts">
-                    <span class="status-dot"></span> TTS (VieNeu)
+                    <span class="status-dot"></span> TTS
                 </div>
             </div>
         </header>
 
         <!-- Main Workspace -->
         <main>
-            <!-- Left Panel: Course Quick Reference / Quick Questions -->
-            <section class="info-sidebar">
-                <div class="panel-header">
-                    <h2>Kiến thức Khóa học</h2>
-                    <p class="subtitle">Voice for AI Agents & Applications</p>
-                </div>
-                
-                <div class="quick-questions">
-                    <h3>Hỏi nhanh Agent:</h3>
-                    <button class="quick-ask-btn" data-question="Vocal Bridge là gì và giải quyết vấn đề gì?">
-                        💡 Vocal Bridge là gì?
-                    </button>
-                    <button class="quick-ask-btn" data-question="Kiến trúc Concierge Architecture hoạt động như thế nào?">
-                        💡 Concierge Architecture là gì?
-                    </button>
-                    <button class="quick-ask-btn" data-question="3 mô hình tích hợp giọng nói (Voice Integration Patterns) trong khóa học là gì?">
-                        💡 3 mô hình tích hợp giọng nói?
-                    </button>
-                    <button class="quick-ask-btn" data-question="Làm thế nào để thêm lớp giọng nói (Voice Layer) vào một tác vụ agent có sẵn mà không cần sửa prompt?">
-                        💡 Thêm Voice Layer vào Agent?
-                    </button>
-                    <button class="quick-ask-btn" data-question="Sự khác biệt giữa Native Voice-to-Voice và Cascaded Pipeline là gì?">
-                        💡 Native Voice vs Cascaded?
-                    </button>
-                </div>
-
-                <div class="course-summary-card">
-                    <h4>Concierge Architecture</h4>
-                    <p>Mô hình kết hợp giữa <strong>Real-time Foreground Agent</strong> (tương tác trực tiếp, độ trễ cực thấp) và <strong>Reasoning Background Agent</strong> (suy nghĩ sâu, thực hiện công cụ ngầm) để tối ưu hóa tốc độ và độ tin cậy của ứng dụng đàm thoại.</p>
-                </div>
-            </section>
-
-            <!-- Center Panel: The Orb / Interactive Visualizer -->
-            <section class="visualizer-container">
-                <div class="orb-wrapper">
-                    <!-- Dynamic Canvas for Audio Visualizations -->
-                    <canvas id="visualizer-canvas"></canvas>
-                    
-                    <!-- Central Button Trigger -->
-                    <button id="mic-trigger" class="idle">
-                        <div class="mic-icon-wrapper">
-                            <!-- Mic Icon SVG -->
-                            <svg class="mic-svg" viewBox="0 0 24 24" width="36" height="36">
-                                <path fill="currentColor" d="M12,14A3,3 0 0,0 15,11V5A3,3 0 0,0 12,2A3,3 0 0,0 9,5V11A3,3 0 0,0 12,14M17.3,11C17.3,14 14.76,16.1 12,16.1C9.24,16.1 6.7,14 6.7,11H5C5,14.41 7.72,17.23 11,17.72V21H13V17.72C16.28,17.23 19,14.41 19,11H17.3Z"/>
-                            </svg>
-                            <!-- Audio Wave bars inside button (when recording) -->
-                            <div class="active-pulse-ring"></div>
-                        </div>
-                    </button>
-                </div>
-                
-                <div class="voice-status-display">
-                    <h3 id="agent-state-text">Nhấn để bắt đầu trò chuyện</h3>
-                    <p id="speech-preview-text" class="speech-preview"></p>
-                </div>
-
-                <!-- Controls Bar -->
-                <div class="audio-controls">
-                    <div class="control-group">
-                        <label for="voice-select">Giọng nói TTS:</label>
-                        <select id="voice-select" class="styled-select">
-                            <!-- Populated dynamically -->
-                        </select>
+            <!-- TAB 1: Normal TTS/STT Testing -->
+            <div id="tab-agent-content" class="tab-content active">
+                <!-- Left Panel: Chat Topics / Quick Questions -->
+                <section class="info-sidebar">
+                    <div class="panel-header">
+                        <h2>Chủ đề Trò chuyện</h2>
                     </div>
                     
-                    <div class="control-group toggle-group">
-                        <label class="switch-label">
-                            <input type="checkbox" id="handsfree-toggle">
-                            <span class="slider"></span>
-                            Rảnh tay (Tự động kích hoạt)
-                        </label>
+                    <div class="quick-questions">
+                        <h3>Gợi ý câu hỏi:</h3>
+                        <button class="quick-ask-btn" data-question="Lời khuyên để có một ngày làm việc hiệu quả?">
+                            💡 Lời khuyên ngày mới hiệu quả?
+                        </button>
+                        <button class="quick-ask-btn" data-question="Làm sao để cân bằng giữa cuộc sống và công việc?">
+                            💡 Cân bằng cuộc sống & công việc?
+                        </button>
+                        <button class="quick-ask-btn" data-question="Làm thế nào để cải thiện chất lượng giấc ngủ hằng đêm?">
+                            💡 Cải thiện chất lượng giấc ngủ?
+                        </button>
                     </div>
-                </div>
-            </section>
+                </section>
 
-            <!-- Right Panel: Live Transcript Drawer -->
-            <section class="chat-transcript-panel">
-                <div class="panel-header">
-                    <h2>Nhật ký Đàm thoại</h2>
-                    <button id="clear-chat" class="clear-btn">Xóa lịch sử</button>
-                </div>
-                
-                <div id="chat-messages" class="chat-messages-container">
-                    <div class="chat-message assistant-message">
-                        <div class="msg-avatar">G</div>
-                        <div class="msg-bubble">
-                            <p>Xin chào! Tôi đã được nạp đầy đủ kiến thức về thiết kế ứng dụng giọng nói (Vocal Bridge, Concierge Architecture). Hãy nhấn vào Mic hoặc đặt câu hỏi để cùng thảo luận nhé!</p>
+                <!-- Center Panel: The Interactive Visualizer -->
+                <section class="visualizer-container">
+                    <div class="orb-wrapper">
+                        <!-- Dynamic Canvas for Audio Visualizations -->
+                        <canvas id="visualizer-canvas"></canvas>
+                        
+                        <!-- Central Button Trigger -->
+                        <button id="mic-trigger" class="idle">
+                            <div class="mic-icon-wrapper">
+                                <!-- Mic Icon SVG -->
+                                <svg class="mic-svg" viewBox="0 0 24 24" width="36" height="36">
+                                    <path fill="currentColor" d="M12,14A3,3 0 0,0 15,11V5A3,3 0 0,0 12,2A3,3 0 0,0 9,5V11A3,3 0 0,0 12,14M17.3,11C17.3,14 14.76,16.1 12,16.1C9.24,16.1 6.7,14 6.7,11H5C5,14.41 7.72,17.23 11,17.72V21H13V17.72C16.28,17.23 19,14.41 19,11H17.3Z"/>
+                                </svg>
+                                <!-- Audio Wave bars inside button (when recording) -->
+                                <div class="active-pulse-ring"></div>
+                            </div>
+                        </button>
+                    </div>
+                    
+                    <div class="voice-status-display">
+                        <h3 id="agent-state-text">Nhấn để bắt đầu trò chuyện</h3>
+                        <p id="speech-preview-text" class="speech-preview"></p>
+                    </div>
+
+                    <!-- Controls Bar -->
+                    <div class="audio-controls">
+                        <div class="control-group">
+                            <label for="voice-select">Giọng đọc:</label>
+                            <select id="voice-select" class="styled-select">
+                                <!-- Populated dynamically -->
+                            </select>
+                        </div>
+                        
+                        <div class="control-group toggle-group">
+                            <label class="switch-label">
+                                <input type="checkbox" id="handsfree-toggle">
+                                <span class="slider"></span>
+                                Rảnh tay (Auto)
+                            </label>
+                        </div>
+                        
+                        <div class="control-group toggle-group">
+                            <label class="switch-label">
+                                <input type="checkbox" id="filler-toggle" checked>
+                                <span class="slider"></span>
+                                Âm câu giờ
+                            </label>
                         </div>
                     </div>
-                </div>
-            </section>
+                </section>
+
+                <!-- Right Panel: Live Transcript Drawer -->
+                <section class="chat-transcript-panel">
+                    <div class="panel-header">
+                        <h2>Nhật ký Đàm thoại</h2>
+                        <button id="clear-chat" class="clear-btn">Xóa lịch sử</button>
+                    </div>
+                    
+                    <div id="chat-messages" class="chat-messages-container">
+                        <div class="chat-message assistant-message">
+                            <div class="msg-avatar">A</div>
+                            <div class="msg-bubble">
+                                <p>Xin chào! Tôi là trợ lý giọng nói thông minh Agent_Voice_chinhan. Hãy nhấn vào Mic hoặc đặt câu hỏi gợi ý bên trái để chúng ta cùng trò chuyện nhé!</p>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <!-- TAB 2: TikTok Live Integration & Comments Screen -->
+            <div id="tab-tiktok-content" class="tab-content">
+                <!-- Left Panel: TikTok Live Controls -->
+                <section class="info-sidebar">
+                    <div class="panel-header">
+                        <h2>Tích hợp TikTok Live</h2>
+                    </div>
+                    
+                    <div class="tiktok-controls" style="margin-top: 14px;">
+                        <div class="tiktok-input-group">
+                            <input type="text" id="tiktok-username" placeholder="Nhập @username..." class="styled-select" style="width: 100%; text-align: left; padding-right: 12px; background-image: none; margin-bottom: 8px;">
+                        </div>
+                        
+                        <div class="control-group toggle-group" style="margin: 8px 0;">
+                            <label class="switch-label">
+                                <input type="checkbox" id="tiktok-respond-all">
+                                <span class="slider"></span>
+                                Trả lời mọi cmt (không từ khóa)
+                            </label>
+                        </div>
+                        
+                        <div class="control-group toggle-group" style="margin: 8px 0;">
+                            <label class="switch-label">
+                                <input type="checkbox" id="tiktok-read-comments">
+                                <span class="slider"></span>
+                                Đọc thành tiếng mọi cmt (STT)
+                            </label>
+                        </div>
+                        
+                        <button id="tiktok-connect-btn" class="tiktok-action-btn">Kết nối TikTok</button>
+                        <button id="tiktok-keywords-btn" class="tiktok-action-btn" style="margin-top: 8px; background: rgba(0, 0, 0, 0.02); border: 1px solid var(--panel-border); color: var(--text-primary); box-shadow: none;">Từ khóa cấm</button>
+                        
+                        <div class="tiktok-status-box" id="tiktok-status">
+                            ⚪ Trạng thái: Chưa kết nối
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Right Panel: Large Comments Screen -->
+                <section class="chat-transcript-panel tiktok-comments-panel" style="grid-column: 2;">
+                    <div class="panel-header">
+                        <h2>Màn hình Bình luận TikTok Live</h2>
+                        <button id="clear-tiktok-log" class="clear-btn">Xóa nhật ký</button>
+                    </div>
+                    <div class="tiktok-large-events-log" id="tiktok-events-log">
+                        <div class="empty-log-state">Chưa có bình luận nào...</div>
+                    </div>
+                </section>
+            </div>
         </main>
+    </div>
+
+    <!-- Banned Keywords Modal -->
+    <div id="keywords-modal" class="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Danh sách từ khóa cấm</h3>
+                <span id="close-keywords-modal" class="modal-close-btn">&times;</span>
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 12px; line-height: 1.4;">
+                    Các bình luận từ TikTok Live chứa các từ này sẽ được tự động bỏ qua để bảo vệ kênh của bạn.
+                </p>
+                <div id="tiktok-keywords-list">
+                    <!-- Badges will render here -->
+                </div>
+                <div style="display: flex; gap: 8px; margin-top: 15px;">
+                    <input type="text" id="new-keyword-input" placeholder="Thêm từ khóa cấm mới..." style="flex: 1; font-size: 13px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--panel-border); background: #fff; color: var(--text-primary); outline: none;">
+                    <button id="add-keyword-btn" style="padding: 8px 16px; font-size: 13px; font-weight: 600; border-radius: 10px; border: none; background: var(--gradient-accent); color: #fff; cursor: pointer; box-shadow: var(--shadow-neon);">Thêm</button>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Error/Alert toast notifications -->
