@@ -8,6 +8,7 @@ let speakStartTime = 0;
 let lastSoundTime = 0;
 let isHandsFree = false;
 let isFillerEnabled = true;
+let isVoiceControlEnabled = false;
 
 // Concierge (Foreground/Background Agent) State
 let currentFillerAudio = null;
@@ -140,6 +141,47 @@ window.addEventListener('DOMContentLoaded', () => {
         logger(`Trạng thái loa câu giờ: ${isFillerEnabled ? 'Bật' : 'Tắt'}`);
     });
     
+    // Siri Voice Control Toggle listener
+    const voiceControlToggle = document.getElementById('voice-control-toggle');
+    const siriStatusContainer = document.getElementById('siri-status-container');
+    const siriGlobalMicBtn = document.getElementById('siri-global-mic-btn');
+    
+    if (siriGlobalMicBtn) {
+        siriGlobalMicBtn.addEventListener('click', toggleInteraction);
+    }
+    
+    if (voiceControlToggle) {
+        voiceControlToggle.addEventListener('change', (e) => {
+            isVoiceControlEnabled = e.target.checked;
+            logger(`Trạng thái điều khiển giọng nói (Siri): ${isVoiceControlEnabled ? 'Bật' : 'Tắt'}`);
+            const globalBar = document.getElementById('siri-global-bar');
+            if (isVoiceControlEnabled) {
+                if (siriStatusContainer) {
+                    siriStatusContainer.style.display = 'inline-flex';
+                }
+                if (globalBar) {
+                    globalBar.style.display = 'inline-flex';
+                }
+                updateSiriStatus('active', 'Đang chờ lệnh (Nói: "Ok" hoặc "Hey"...)');
+            } else {
+                if (siriStatusContainer) {
+                    siriStatusContainer.style.display = 'none';
+                }
+                if (globalBar) {
+                    globalBar.style.display = 'none';
+                }
+            }
+        });
+        
+        // Initial setup on page load
+        if (voiceControlToggle.checked) {
+            const globalBar = document.getElementById('siri-global-bar');
+            if (siriStatusContainer) siriStatusContainer.style.display = 'inline-flex';
+            if (globalBar) globalBar.style.display = 'inline-flex';
+            updateSiriStatus('active', 'Đang chờ lệnh (Nói: "Ok" hoặc "Hey"...)');
+        }
+    }
+    
     clearChatBtn.addEventListener('click', clearChat);
     
     // Bind quick questions
@@ -195,10 +237,6 @@ window.addEventListener('DOMContentLoaded', () => {
         respondAllToggle.addEventListener('change', async (e) => {
             const respondAll = e.target.checked;
             try {
-                if (respondAll && readCommentsToggle && readCommentsToggle.checked) {
-                    readCommentsToggle.checked = false;
-                    await updateReadCommentsState(false);
-                }
                 await updateRespondAllState(respondAll);
             } catch (err) {
                 showToast("Không thể cập nhật: " + err.message, "error");
@@ -211,10 +249,6 @@ window.addEventListener('DOMContentLoaded', () => {
         readCommentsToggle.addEventListener('change', async (e) => {
             const readComments = e.target.checked;
             try {
-                if (readComments && respondAllToggle && respondAllToggle.checked) {
-                    respondAllToggle.checked = false;
-                    await updateRespondAllState(false);
-                }
                 await updateReadCommentsState(readComments);
             } catch (err) {
                 showToast("Không thể cập nhật: " + err.message, "error");
@@ -360,6 +394,10 @@ window.addEventListener('DOMContentLoaded', () => {
             if (tabName === 'agent') {
                 resizeCanvas();
             }
+            
+            if (tabName === 'kb') {
+                loadKBData();
+            }
         });
     });
     
@@ -371,6 +409,150 @@ window.addEventListener('DOMContentLoaded', () => {
             if (logContainer) {
                 logContainer.innerHTML = '<div class="empty-log-state">Chưa có bình luận nào...</div>';
             }
+        });
+    }
+
+    // Synchronize agent mode dropdowns across tabs
+    const agentModeSelect = document.getElementById('agent-mode-select');
+    const tiktokAgentModeSelect = document.getElementById('tiktok-agent-mode');
+
+    async function syncAgentMode(mode) {
+        try {
+            const response = await fetch('/api/tiktok/agent_mode', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ agent_mode: mode })
+            });
+            if (response.ok) {
+                const data = await response.json();
+                showToast(data.message, "success");
+            } else {
+                showToast("Lỗi đồng bộ chế độ trợ lý", "error");
+            }
+        } catch (err) {
+            showToast("Không thể đồng bộ chế độ trợ lý: " + err.message, "error");
+        }
+    }
+
+    if (agentModeSelect) {
+        agentModeSelect.addEventListener('change', (e) => {
+            const mode = e.target.value;
+            if (tiktokAgentModeSelect) {
+                tiktokAgentModeSelect.value = mode;
+            }
+            syncAgentMode(mode);
+        });
+    }
+
+    if (tiktokAgentModeSelect) {
+        tiktokAgentModeSelect.addEventListener('change', (e) => {
+            const mode = e.target.value;
+            if (agentModeSelect) {
+                agentModeSelect.value = mode;
+            }
+            syncAgentMode(mode);
+        });
+    }
+
+    // Hook Save Changes button in KB tab
+    const saveKbBtn = document.getElementById('save-kb-btn');
+    if (saveKbBtn) {
+        saveKbBtn.addEventListener('click', saveKBDataToServer);
+    }
+
+    // Active session dropdown switch handler
+    const activeSessionSelect = document.getElementById('active-session-select');
+    if (activeSessionSelect) {
+        activeSessionSelect.addEventListener('change', (e) => {
+            kbData.active_session_id = e.target.value;
+            currentSessionId = e.target.value;
+            renderSessionList();
+            renderActiveSessionDetails();
+        });
+    }
+
+    // Add session button trigger
+    const addSessionBtn = document.getElementById('add-session-btn');
+    if (addSessionBtn) {
+        addSessionBtn.addEventListener('click', () => {
+            showSessionModal();
+        });
+    }
+
+    // Session Modal handlers
+    const sessionModal = document.getElementById('session-modal');
+    if (sessionModal) {
+        document.getElementById('close-session-modal').addEventListener('click', () => sessionModal.classList.remove('active'));
+        document.getElementById('cancel-session-btn').addEventListener('click', () => sessionModal.classList.remove('active'));
+        
+        document.getElementById('save-session-btn').addEventListener('click', () => {
+            const name = document.getElementById('session-name').value.trim();
+            const topic = document.getElementById('session-topic').value.trim();
+            const guidelines = document.getElementById('session-guidelines').value.trim();
+            
+            if (!name) {
+                showToast("Tên phiên live không được để trống", "error");
+                return;
+            }
+            
+            const newSessionId = 'session_' + Date.now();
+            const newSession = {
+                id: newSessionId,
+                name: name,
+                topic: topic,
+                guidelines: guidelines,
+                kb_items: []
+            };
+            
+            if (!kbData.sessions) kbData.sessions = [];
+            kbData.sessions.push(newSession);
+            
+            // Auto-activate the new session if it's the only one
+            if (kbData.sessions.length === 1) {
+                kbData.active_session_id = newSessionId;
+            }
+            
+            currentSessionId = newSessionId;
+            sessionModal.classList.remove('active');
+            renderSessionList();
+            renderActiveSessionDetails();
+            showToast("Đã tạo phiên live mới thành công", "success");
+        });
+    }
+
+    // KB Item Modal handlers
+    const kbItemModal = document.getElementById('kb-item-modal');
+    if (kbItemModal) {
+        document.getElementById('close-kb-item-modal').addEventListener('click', () => kbItemModal.classList.remove('active'));
+        document.getElementById('cancel-kb-item-btn').addEventListener('click', () => kbItemModal.classList.remove('active'));
+        
+        document.getElementById('save-kb-item-btn').addEventListener('click', () => {
+            const indexVal = document.getElementById('kb-item-edit-index').value;
+            const question = document.getElementById('kb-item-question').value.trim();
+            const answer = document.getElementById('kb-item-answer').value.trim();
+            
+            if (!question || !answer) {
+                showToast("Câu hỏi và Câu trả lời không được để trống", "error");
+                return;
+            }
+            
+            const session = kbData.sessions.find(s => s.id === currentSessionId);
+            if (!session) {
+                showToast("Không tìm thấy phiên live đang chỉnh sửa", "error");
+                return;
+            }
+            
+            const itemData = { question, answer };
+            
+            if (indexVal !== '') {
+                session.kb_items[parseInt(indexVal)] = itemData;
+            } else {
+                if (!session.kb_items) session.kb_items = [];
+                session.kb_items.push(itemData);
+            }
+            
+            kbItemModal.classList.remove('active');
+            renderActiveSessionDetails();
         });
     }
     
@@ -496,6 +678,10 @@ async function fetchVoices() {
 function setAppState(state) {
     appState = state;
     micTrigger.className = state;
+    const globalMic = document.getElementById('siri-global-mic-btn');
+    if (globalMic) {
+        globalMic.className = 'siri-global-mic-btn ' + state;
+    }
     
     switch (state) {
         case 'idle':
@@ -662,34 +848,40 @@ async function processRecording() {
     
     const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
     
-    // Play default filler IMMEDIATELY to eliminate perceived latency
     stopAllAudio();
     setAppState('processing');
     
-    if (isFillerEnabled) {
-        const defaultFiller = FILLERS[FILLERS.length - 1];
-        const textIndex = Math.floor(Math.random() * defaultFiller.texts.length);
-        const defaultText = defaultFiller.texts[textIndex];
-        logger(`Bắt đầu phát ngay filler mặc định để giảm trễ tối đa: [${defaultFiller.id}_${textIndex}]`);
-        
-        // Create assistant bubble immediately
-        const messageDiv = addChatMessage('assistant', defaultText, true);
-        activeBubbleParagraph = messageDiv.querySelector('.msg-bubble p');
-        
-        const dotsSpan = document.createElement('span');
-        dotsSpan.className = 'thinking-dots';
-        dotsSpan.textContent = ' 🔍...';
-        activeBubbleParagraph.appendChild(dotsSpan);
-        
-        // Play filler audio instantly
-        playFiller(defaultFiller, textIndex);
-        
-        // Transcribe and trigger LLM background response in parallel
-        transcribeAndTriggerLLM(audioBlob, messageDiv);
+    if (isVoiceControlEnabled) {
+        // Siri Mode: Do NOT play filler immediately. We transcribe first!
+        updateSiriStatus('processing', 'Đang nhận diện giọng nói...');
+        transcribeAndTriggerLLMVoiceControl(audioBlob);
     } else {
-        logger(`Xử lý yêu cầu trực tiếp, không sử dụng filler.`);
-        activeBubbleParagraph = null;
-        transcribeAndTriggerLLM(audioBlob, null);
+        // Normal Mode:
+        if (isFillerEnabled) {
+            const defaultFiller = FILLERS[FILLERS.length - 1];
+            const textIndex = Math.floor(Math.random() * defaultFiller.texts.length);
+            const defaultText = defaultFiller.texts[textIndex];
+            logger(`Bắt đầu phát ngay filler mặc định để giảm trễ tối đa: [${defaultFiller.id}_${textIndex}]`);
+            
+            // Create assistant bubble immediately
+            const messageDiv = addChatMessage('assistant', defaultText, true);
+            activeBubbleParagraph = messageDiv.querySelector('.msg-bubble p');
+            
+            const dotsSpan = document.createElement('span');
+            dotsSpan.className = 'thinking-dots';
+            dotsSpan.textContent = ' 🔍...';
+            activeBubbleParagraph.appendChild(dotsSpan);
+            
+            // Play filler audio instantly
+            playFiller(defaultFiller, textIndex);
+            
+            // Transcribe and trigger LLM background response in parallel
+            transcribeAndTriggerLLM(audioBlob, messageDiv);
+        } else {
+            logger(`Xử lý yêu cầu trực tiếp, không sử dụng filler.`);
+            activeBubbleParagraph = null;
+            transcribeAndTriggerLLM(audioBlob, null);
+        }
     }
 }
 
@@ -767,13 +959,17 @@ async function askAgent(prompt) {
     setAppState('processing');
     agentStateText.textContent = 'Đang suy nghĩ...';
     
+    const agentModeSelect = document.getElementById('agent-mode-select');
+    const agentMode = agentModeSelect ? agentModeSelect.value : 'default';
+    
     try {
         const response = await fetch('/api/respond', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 prompt: prompt,
-                history: chatHistory
+                history: chatHistory,
+                agent_mode: agentMode
             })
         });
         
@@ -1272,6 +1468,9 @@ async function fetchBackgroundResponse(prompt) {
     let addedReplyLabel = false;
     let sentenceBuffer = "";
     
+    const agentModeSelect = document.getElementById('agent-mode-select');
+    const agentMode = agentModeSelect ? agentModeSelect.value : 'default';
+    
     try {
         const response = await fetch('/api/respond/stream', {
             method: 'POST',
@@ -1279,7 +1478,8 @@ async function fetchBackgroundResponse(prompt) {
             signal: currentController.signal,
             body: JSON.stringify({
                 prompt: prompt,
-                history: chatHistory
+                history: chatHistory,
+                agent_mode: agentMode
             })
         });
         
@@ -1590,7 +1790,11 @@ function initTikTokWS() {
         try {
             const data = JSON.parse(event.data);
             if (data.type === 'status') {
-                updateTikTokStatusUI(data.connected, data.username, data.respond_all, data.read_comments);
+                updateTikTokStatusUI(data.connected, data.username, data.respond_all, data.read_comments, data.agent_mode);
+                const mainAgentModeSelect = document.getElementById('agent-mode-select');
+                if (mainAgentModeSelect && data.agent_mode) {
+                    mainAgentModeSelect.value = data.agent_mode;
+                }
             } else if (data.type === 'log') {
                 logTikTokEvent('Hệ thống', data.message);
             } else if (data.type === 'event') {
@@ -1611,12 +1815,13 @@ function initTikTokWS() {
     };
 }
 
-function updateTikTokStatusUI(connected, username, respondAll, readComments) {
+function updateTikTokStatusUI(connected, username, respondAll, readComments, agentMode) {
     const statusBox = document.getElementById('tiktok-status');
     const connectBtn = document.getElementById('tiktok-connect-btn');
     const usernameInput = document.getElementById('tiktok-username');
     const respondAllToggle = document.getElementById('tiktok-respond-all');
     const readCommentsToggle = document.getElementById('tiktok-read-comments');
+    const tiktokAgentModeSelect = document.getElementById('tiktok-agent-mode');
     
     if (connected) {
         statusBox.innerHTML = `<span style="color:#10b981">🟢 Đang kết nối: ${username}</span>`;
@@ -1626,12 +1831,6 @@ function updateTikTokStatusUI(connected, username, respondAll, readComments) {
             usernameInput.value = username;
             usernameInput.disabled = true;
         }
-        if (respondAllToggle) {
-            respondAllToggle.checked = respondAll;
-        }
-        if (readCommentsToggle) {
-            readCommentsToggle.checked = readComments;
-        }
     } else {
         statusBox.innerHTML = `⚪ Trạng thái: Chưa kết nối`;
         connectBtn.textContent = 'Kết nối TikTok';
@@ -1639,12 +1838,16 @@ function updateTikTokStatusUI(connected, username, respondAll, readComments) {
         if (usernameInput) {
             usernameInput.disabled = false;
         }
-        if (respondAllToggle) {
-            respondAllToggle.checked = false;
-        }
-        if (readCommentsToggle) {
-            readCommentsToggle.checked = false;
-        }
+    }
+    
+    if (respondAllToggle) {
+        respondAllToggle.checked = respondAll;
+    }
+    if (readCommentsToggle) {
+        readCommentsToggle.checked = readComments;
+    }
+    if (tiktokAgentModeSelect && agentMode) {
+        tiktokAgentModeSelect.value = agentMode;
     }
 }
 
@@ -1798,4 +2001,914 @@ function handleTikTokLiveEvent(data) {
         }
     }
 }
+
+// Knowledge Base (KB) Management Global State and Functions
+let kbData = null;
+let currentSessionId = null;
+
+async function loadKBData() {
+    try {
+        const response = await fetch('/api/kb');
+        if (response.ok) {
+            kbData = await response.json();
+            if (kbData && kbData.sessions && kbData.sessions.length > 0) {
+                currentSessionId = kbData.active_session_id || kbData.sessions[0].id;
+            }
+            renderSessionList();
+            renderActiveSessionDetails();
+        } else {
+            showToast("Không thể tải ngân hàng kiến thức", "error");
+        }
+    } catch (e) {
+        showToast("Lỗi kết nối khi tải KB: " + e.message, "error");
+    }
+}
+
+function renderSessionList() {
+    if (!kbData) return;
+    
+    // 1. Populate active session selector
+    const activeSelect = document.getElementById('active-session-select');
+    if (activeSelect) {
+        activeSelect.innerHTML = '';
+        kbData.sessions.forEach(s => {
+            const opt = document.createElement('option');
+            opt.value = s.id;
+            opt.textContent = s.name;
+            if (s.id === kbData.active_session_id) {
+                opt.selected = true;
+            }
+            activeSelect.appendChild(opt);
+        });
+    }
+    
+    // 2. Set default current session
+    if (!currentSessionId && kbData.sessions.length > 0) {
+        currentSessionId = kbData.active_session_id || kbData.sessions[0].id;
+    }
+    
+    // 3. Populate sidebar list
+    const listContainer = document.getElementById('session-list');
+    if (listContainer) {
+        listContainer.innerHTML = '';
+        kbData.sessions.forEach(s => {
+            const isEditing = s.id === currentSessionId;
+            const isActive = s.id === kbData.active_session_id;
+            
+            const card = document.createElement('div');
+            card.className = `session-card ${isEditing ? 'active' : ''}`;
+            card.style = `
+                background: ${isEditing ? 'rgba(157, 78, 221, 0.15)' : 'rgba(255, 255, 255, 0.03)'};
+                border: 1px solid ${isEditing ? 'var(--accent)' : 'var(--panel-border)'};
+                border-radius: 10px;
+                padding: 10px 12px;
+                cursor: pointer;
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+                transition: all 0.2s ease;
+                position: relative;
+            `;
+            
+            card.addEventListener('mouseenter', () => {
+                if (!isEditing) card.style.background = 'rgba(255, 255, 255, 0.06)';
+            });
+            card.addEventListener('mouseleave', () => {
+                if (!isEditing) card.style.background = 'rgba(255, 255, 255, 0.03)';
+            });
+            
+            card.addEventListener('click', (e) => {
+                if (e.target.closest('.delete-session-btn') || e.target.closest('.activate-session-badge')) return;
+                currentSessionId = s.id;
+                renderSessionList();
+                renderActiveSessionDetails();
+            });
+            
+            const titleRow = document.createElement('div');
+            titleRow.style = "display: flex; justify-content: space-between; align-items: center;";
+            
+            const nameSpan = document.createElement('span');
+            nameSpan.style = "font-weight: 600; font-size: 13px; color: var(--text-primary);";
+            nameSpan.textContent = s.name;
+            titleRow.appendChild(nameSpan);
+            
+            // Delete button if more than 1 session exists
+            if (kbData.sessions.length > 1) {
+                const delBtn = document.createElement('button');
+                delBtn.className = 'delete-session-btn';
+                delBtn.innerHTML = '🗑️';
+                delBtn.style = "background: none; border: none; cursor: pointer; font-size: 12px; opacity: 0.6; padding: 2px;";
+                delBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (confirm(`Bạn chắc chắn muốn xóa phiên live "${s.name}"?`)) {
+                        kbData.sessions = kbData.sessions.filter(sess => sess.id !== s.id);
+                        if (kbData.active_session_id === s.id) {
+                            kbData.active_session_id = kbData.sessions[0].id;
+                        }
+                        if (currentSessionId === s.id) {
+                            currentSessionId = kbData.active_session_id;
+                        }
+                        renderSessionList();
+                        renderActiveSessionDetails();
+                    }
+                });
+                titleRow.appendChild(delBtn);
+            }
+            
+            card.appendChild(titleRow);
+            
+            const topicRow = document.createElement('div');
+            topicRow.style = "font-size: 11px; color: var(--text-secondary);";
+            topicRow.textContent = `Chủ đề: ${s.topic || 'Không có'}`;
+            card.appendChild(topicRow);
+            
+            const badgeRow = document.createElement('div');
+            badgeRow.style = "display: flex; justify-content: space-between; align-items: center; margin-top: 4px;";
+            
+            if (isActive) {
+                const activeBadge = document.createElement('span');
+                activeBadge.className = 'activate-session-badge';
+                activeBadge.style = "font-size: 10px; background: rgba(56, 176, 0, 0.2); border: 1px solid #38b000; color: #38b000; padding: 2px 6px; border-radius: 6px; font-weight: 600;";
+                activeBadge.textContent = "Đang Live";
+                badgeRow.appendChild(activeBadge);
+            } else {
+                const activateBtn = document.createElement('button');
+                activateBtn.className = 'activate-session-badge';
+                activateBtn.style = "font-size: 10px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--panel-border); color: var(--text-secondary); padding: 2px 6px; border-radius: 6px; font-weight: 500; cursor: pointer;";
+                activateBtn.textContent = "Kích hoạt";
+                activateBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    kbData.active_session_id = s.id;
+                    renderSessionList();
+                    showToast(`Đã kích hoạt phiên live: ${s.name}`, "success");
+                });
+                badgeRow.appendChild(activateBtn);
+            }
+            
+            card.appendChild(badgeRow);
+            listContainer.appendChild(card);
+        });
+    }
+}
+
+function renderActiveSessionDetails() {
+    const container = document.getElementById('kb-section-content');
+    const title = document.getElementById('kb-editor-title');
+    if (!container || !title) return;
+    
+    container.innerHTML = '';
+    
+    if (!kbData || !kbData.sessions || kbData.sessions.length === 0) {
+        title.textContent = "Chi Tiết Phiên Live";
+        container.innerHTML = `<div style="text-align:center; opacity:0.6; padding: 40px 0;">Chưa có phiên live nào. Click "Thêm Phiên Live Mới" ở cột bên trái để bắt đầu.</div>`;
+        return;
+    }
+    
+    const session = kbData.sessions.find(s => s.id === currentSessionId);
+    if (!session) {
+        container.innerHTML = `<div style="text-align:center; opacity:0.6; padding: 40px 0;">Vui lòng chọn một phiên live để xem chi tiết.</div>`;
+        return;
+    }
+    
+    title.textContent = `📋 Phiên: ${session.name}`;
+    
+    let html = `
+        <!-- Session Settings Panel -->
+        <div class="session-settings-section" style="background: rgba(255, 255, 255, 0.02); border: 1px solid var(--panel-border); border-radius: 12px; padding: 15px; display: flex; flex-direction: column; gap: 12px;">
+            <h3 style="font-size: 14px; font-weight: 600; color: var(--accent); margin-bottom: 5px;">⚙️ Thiết lập Phiên Live</h3>
+            
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px;">
+                <div class="kb-form-group">
+                    <label>Tên phiên live</label>
+                    <input type="text" id="edit-session-name" class="kb-input" value="${session.name || ''}">
+                </div>
+                <div class="kb-form-group">
+                    <label>Chủ đề chủ đạo (Topic)</label>
+                    <input type="text" id="edit-session-topic" class="kb-input" value="${session.topic || ''}">
+                </div>
+            </div>
+            
+            <div class="kb-form-group">
+                <label>Chỉ dẫn ứng xử & Quy tắc (Guidelines)</label>
+                <textarea id="edit-session-guidelines" class="kb-textarea" rows="3" placeholder="Chỉ trả lời đúng câu hỏi thắc mắc, không tư vấn thêm, không chốt đơn...">${session.guidelines || ''}</textarea>
+            </div>
+        </div>
+        
+        <!-- KB Items / FAQ list -->
+        <div class="session-kb-items-section" style="background: rgba(255, 255, 255, 0.02); border: 1px solid var(--panel-border); border-radius: 12px; padding: 15px; display: flex; flex-direction: column; gap: 12px; margin-top: 10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap: 10px; margin-bottom: 5px;">
+                <h3 style="font-size: 14px; font-weight: 600; color: var(--accent);">💬 Câu hỏi & Kiến thức Phản hồi</h3>
+                <div style="display: flex; gap: 8px;">
+                    <input type="text" id="search-kb-items" class="kb-input" placeholder="Tìm câu hỏi..." style="width: 180px; padding: 4px 10px; font-size: 12px;">
+                    <button id="add-kb-item-btn-trigger" class="kb-btn kb-btn-primary" style="padding: 4px 12px; font-size: 12px;">➕ Thêm kiến thức</button>
+                </div>
+            </div>
+            
+            <div class="kb-table-container">
+                <table class="kb-table">
+                    <thead>
+                        <tr>
+                            <th style="width: 35%;">Câu hỏi của khách</th>
+                            <th>Trả lời phản hồi</th>
+                            <th style="width: 110px; text-align: center;">Thao tác</th>
+                        </tr>
+                    </thead>
+                    <tbody id="kb-items-table-body">
+    `;
+    
+    const kbItems = session.kb_items || [];
+    if (kbItems.length === 0) {
+        html += `<tr><td colspan="3" style="text-align:center; opacity:0.6; font-size: 12px; padding: 20px 0;">Chưa có câu hỏi mẫu nào. Nhấn "Thêm kiến thức" để bổ sung.</td></tr>`;
+    } else {
+        kbItems.forEach((item, idx) => {
+            html += `
+                <tr class="kb-item-row" data-index="${idx}" data-question="${item.question.toLowerCase()}">
+                    <td style="font-weight:600; color:var(--text-primary); font-size: 12px; line-height: 1.4;">${item.question}</td>
+                    <td style="font-size: 12px; line-height: 1.4; opacity: 0.9;">${item.answer}</td>
+                    <td>
+                        <div style="display:flex; gap:6px; justify-content: center;">
+                            <button class="kb-btn edit-kb-item-btn" data-index="${idx}" style="padding: 3px 6px; font-size:10px;">Sửa</button>
+                            <button class="kb-btn kb-btn-danger delete-kb-item-btn" data-index="${idx}" style="padding: 3px 6px; font-size:10px;">Xóa</button>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        });
+    }
+    
+    html += `
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    `;
+    
+    container.innerHTML = html;
+    
+    // Add real-time sync listeners for the settings
+    document.getElementById('edit-session-name').addEventListener('input', (e) => {
+        session.name = e.target.value.trim();
+        renderSessionList();
+    });
+    
+    document.getElementById('edit-session-topic').addEventListener('input', (e) => {
+        session.topic = e.target.value.trim();
+        renderSessionList();
+    });
+    
+    document.getElementById('edit-session-guidelines').addEventListener('input', (e) => {
+        session.guidelines = e.target.value.trim();
+    });
+    
+    // Add search listener
+    const searchInput = document.getElementById('search-kb-items');
+    if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+            const query = e.target.value.toLowerCase().trim();
+            const rows = container.querySelectorAll('.kb-item-row');
+            rows.forEach(row => {
+                const q = row.getAttribute('data-question');
+                if (q.includes(query)) {
+                    row.style.display = '';
+                } else {
+                    row.style.display = 'none';
+                }
+            });
+        });
+    }
+    
+    // Add new kb item trigger
+    document.getElementById('add-kb-item-btn-trigger').addEventListener('click', () => {
+        showKBItemModal();
+    });
+    
+    // Edit item handlers
+    container.querySelectorAll('.edit-kb-item-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const idx = parseInt(btn.getAttribute('data-index'));
+            showKBItemModal(idx);
+        });
+    });
+    
+    // Delete item handlers
+    container.querySelectorAll('.delete-kb-item-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const idx = parseInt(btn.getAttribute('data-index'));
+            if (confirm(`Bạn chắc chắn muốn xóa câu hỏi "${kbItems[idx].question}"?`)) {
+                kbItems.splice(idx, 1);
+                renderActiveSessionDetails();
+            }
+        });
+    });
+}
+
+function showKBItemModal(index = null) {
+    const modal = document.getElementById('kb-item-modal');
+    const title = document.getElementById('kb-item-modal-title');
+    const indexInput = document.getElementById('kb-item-edit-index');
+    
+    const question = document.getElementById('kb-item-question');
+    const answer = document.getElementById('kb-item-answer');
+    
+    const session = kbData.sessions.find(s => s.id === currentSessionId);
+    if (!session) return;
+    
+    if (index !== null) {
+        title.textContent = "Chỉnh sửa câu hỏi / kiến thức";
+        indexInput.value = index;
+        const item = session.kb_items[index];
+        question.value = item.question || '';
+        answer.value = item.answer || '';
+    } else {
+        title.textContent = "Thêm câu hỏi / kiến thức";
+        indexInput.value = '';
+        question.value = '';
+        answer.value = '';
+    }
+    
+    modal.classList.add('active');
+}
+
+function showSessionModal() {
+    const modal = document.getElementById('session-modal');
+    const title = document.getElementById('session-modal-title');
+    const nameInput = document.getElementById('session-name');
+    const topicInput = document.getElementById('session-topic');
+    const guidelinesInput = document.getElementById('session-guidelines');
+    
+    title.textContent = "Thêm Phiên Live Mới";
+    nameInput.value = '';
+    topicInput.value = '';
+    guidelinesInput.value = '';
+    
+    modal.classList.add('active');
+}
+
+async function saveKBDataToServer() {
+    try {
+        const response = await fetch('/api/kb', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(kbData)
+        });
+        if (response.ok) {
+            const data = await response.json();
+            showToast(data.message || "Đã lưu ngân hàng kiến thức thành công!", "success");
+        } else {
+            showToast("Lỗi khi lưu ngân hàng kiến thức lên máy chủ", "error");
+        }
+    } catch (e) {
+        showToast("Lỗi kết nối khi lưu: " + e.message, "error");
+    }
+}
+
+// ==========================================
+// SIRI / VOICE CONTROL DASHBOARD SYSTEM
+// ==========================================
+
+function updateSiriStatus(status, text) {
+    const container = document.getElementById('siri-status-container');
+    const textEl = document.getElementById('siri-status-text');
+    if (container && textEl) {
+        container.className = 'siri-status-box ' + status;
+        textEl.textContent = text;
+    }
+    
+    const globalContainer = document.getElementById('siri-global-bar');
+    const globalTextEl = document.getElementById('siri-global-status-text');
+    if (globalContainer && globalTextEl) {
+        globalContainer.className = 'siri-global-bar ' + status;
+        globalTextEl.textContent = text;
+    }
+}
+
+function checkWakeWord(text) {
+    const clean = text.trim().toLowerCase();
+    const regex = /^(ok|okay|oke|hey|ô kê|ôkê)(\s|,|$)/i;
+    return regex.test(clean);
+}
+
+function extractRequest(text) {
+    const regex = /^(ok|okay|oke|hey|ô kê|ôkê)\s*,?\s*(ơi)?\s*,?\s*/i;
+    return text.replace(regex, '').trim();
+}
+
+async function transcribeAndTriggerLLMVoiceControl(audioBlob) {
+    try {
+        const formData = new FormData();
+        formData.append('file', audioBlob, 'speech.webm');
+        
+        const response = await fetch('/api/transcribe', {
+            method: 'POST',
+            body: formData
+        });
+        
+        if (!response.ok) throw new Error("Transcription failed");
+        
+        const data = await response.json();
+        const text = data.text;
+        
+        if (!text) {
+            logger("Không nhận diện được giọng nói hoặc khoảng lặng.");
+            updateSiriStatus('active', 'Đang chờ lệnh (Nói: "Ok" hoặc "Hey"...)');
+            setAppState('idle');
+            if (isHandsFree) {
+                setTimeout(startListening, 1000);
+            }
+            return;
+        }
+        
+        // Check wake word: "ok" or "hey"
+        if (!checkWakeWord(text)) {
+            logger("Bỏ qua âm thanh nhận diện: Không bắt đầu bằng 'Ok' hoặc 'Hey'. Văn bản nhận được: " + text);
+            updateSiriStatus('ignored', 'Bỏ qua (Không khớp từ khóa kích hoạt)');
+            
+            // Wait 1.5 seconds, then change Siri status back to waiting
+            setTimeout(() => {
+                if (isVoiceControlEnabled) {
+                    updateSiriStatus('active', 'Đang chờ lệnh (Nói: "Ok" hoặc "Hey"...)');
+                }
+            }, 1500);
+            
+            setAppState('idle');
+            if (isHandsFree) {
+                setTimeout(startListening, 1000);
+            }
+            return;
+        }
+        
+        // It starts with wake word! Let's extract the request part
+        const request = extractRequest(text);
+        logger(`Kích hoạt từ khóa thành công! Lệnh yêu cầu: "${request}"`);
+        
+        updateSiriStatus('processing', `Đang xử lý lệnh: "${request}"`);
+        
+        // Add chat message for user
+        const userDiv = document.createElement('div');
+        userDiv.className = 'chat-message user-message';
+        userDiv.innerHTML = `
+            <div class="msg-avatar">U</div>
+            <div class="msg-bubble">
+                <p>🗣️ <em>(Siri Command)</em> ${text}</p>
+            </div>
+        `;
+        chatMessages.appendChild(userDiv);
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+        
+        // Attempt to match the request against UI control commands
+        const commandMatched = await matchAndExecuteCommand(request);
+        
+        if (commandMatched) {
+            // Display confirmation bubble
+            addChatMessage('assistant', `✨ [Lệnh điều khiển] ${commandMatched.reply}`);
+            
+            // Update Siri status to active after execution
+            setTimeout(() => {
+                if (isVoiceControlEnabled) {
+                    updateSiriStatus('active', 'Đang chờ lệnh (Nói: "Ok" hoặc "Hey"...)');
+                }
+            }, 2000);
+            
+            // Speak the confirmation back to the streamer
+            speakResponse(commandMatched.reply);
+        } else {
+            // No control command matched. Treat it as a general question to the LLM.
+            // Let's create an assistant message bubble
+            let messageDiv;
+            if (isFillerEnabled) {
+                const cleanPrompt = request.toLowerCase();
+                let matchedFiller = FILLERS.find(f => f.keywords.some(kw => cleanPrompt.includes(kw))) || FILLERS[FILLERS.length - 1];
+                const textIndex = Math.floor(Math.random() * matchedFiller.texts.length);
+                const fillerText = matchedFiller.texts[textIndex];
+                
+                messageDiv = addChatMessage('assistant', fillerText, true);
+                activeBubbleParagraph = messageDiv.querySelector('.msg-bubble p');
+                
+                const dotsSpan = document.createElement('span');
+                dotsSpan.className = 'thinking-dots';
+                dotsSpan.textContent = ' 🔍...';
+                activeBubbleParagraph.appendChild(dotsSpan);
+                
+                // Play filler audio instantly
+                playFiller(matchedFiller, textIndex);
+            } else {
+                activeBubbleParagraph = null;
+            }
+            
+            // Fetch LLM response in background for this request
+            fetchBackgroundResponse(request);
+        }
+        
+    } catch (e) {
+        logger("Lỗi trong quá trình xử lý giọng nói: " + e.message);
+        updateSiriStatus('error', 'Lỗi kết nối hoặc nhận diện');
+        setTimeout(() => {
+            if (isVoiceControlEnabled) {
+                updateSiriStatus('active', 'Đang chờ lệnh (Nói: "Ok" hoặc "Hey"...)');
+            }
+        }, 2000);
+        
+        stopAllAudio();
+        setAppState('idle');
+        if (isHandsFree) setTimeout(startListening, 2000);
+    }
+}
+
+function normalizeVietnameseCommandSpeech(text) {
+    if (!text) return "";
+    let t = text.toLowerCase().trim();
+    
+    // Clean up ending punctuation
+    t = t.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "").trim();
+    
+    // Define phonetic mapping lists (ordered from longest phrase to shortest phrase)
+    
+    // 1. TikTok variations
+    const tiktokPatterns = [
+        "thịt toát", "thịt toác", "thịt tốt", "thịt tóp", "thịt tót", "thịt tốp", "thịt toả",
+        "thit toat", "thit toac", "thit tot", "thit top",
+        "tóp tóp", "top top", "tóc tóc", "toc toc", 
+        "tíc tóc", "tít tóc", "tic toc", "tit toc", "tich toc", "tích tóc", "tịch tọc",
+        "tíc tốc", "tít tốc", "tik tok", "tiktoc", "tít tót", "tít tọt"
+    ];
+    tiktokPatterns.forEach(pattern => {
+        t = t.split(pattern).join("tiktok");
+    });
+    
+    // 2. Comment / cmt variations
+    const commentPatterns = [
+        "cờ mờ tờ", "si em ti", "si em ty", "com men", "comment", "comments", "bình loạn", "cmt"
+    ];
+    commentPatterns.forEach(pattern => {
+        t = t.split(pattern).join("bình luận");
+    });
+    
+    // 3. Tab / táp variations
+    const tabPatterns = [
+        "tráp", "táp", "tab", "tep", "tép"
+    ];
+    tabPatterns.forEach(pattern => {
+        t = t.split(pattern).join("tab");
+    });
+    
+    // 4. Giọng / dọng variations
+    const voicePatterns = [
+        "dọng", "gọng", "vọng", "giọng"
+    ];
+    voicePatterns.forEach(pattern => {
+        t = t.split(pattern).join("giọng");
+    });
+    
+    // 5. Rảnh tay / rảnh tai variations
+    const handsfreePatterns = [
+        "rảnh tai", "rảnh tay", "rảnh tay"
+    ];
+    handsfreePatterns.forEach(pattern => {
+        t = t.split(pattern).join("rảnh tay");
+    });
+    
+    // 6. Kết nối variations
+    t = t.split("ghép nối").join("kết nối");
+    t = t.split("ket noi").join("kết nối");
+    t = t.replace(/(?<!(kết|ghép)\s+)nối/g, "kết nối");
+    
+    // 7. Bán hàng variations
+    const salesPatterns = [
+        "bán hàng", "ban hang", "sêu", "sales", "sale"
+    ];
+    salesPatterns.forEach(pattern => {
+        t = t.split(pattern).join("bán hàng");
+    });
+
+    // 8. Tắt / dừng / ngắt
+    const offPatterns = [
+        "dừng", "ngừng", "ngắt", "tắt"
+    ];
+    offPatterns.forEach(pattern => {
+        t = t.split(pattern).join("tắt");
+    });
+    
+    // 9. Bật / mở / kích hoạt
+    const onPatterns = [
+        "mở", "kích hoạt", "chạy", "bật"
+    ];
+    onPatterns.forEach(pattern => {
+        t = t.split(pattern).join("bật");
+    });
+
+    return t;
+}
+
+async function matchAndExecuteCommand(request) {
+    const originalRequest = request;
+    const reqClean = normalizeVietnameseCommandSpeech(request);
+    
+    console.log("[GrokVoice Siri Command] Original:", originalRequest, "-> Normalized:", reqClean);
+    
+    // Helper to remove Vietnamese diacritics for easier fuzzy matching
+    const removeDiacritics = (str) => {
+        return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    };
+    
+    const reqNoDiacritics = removeDiacritics(reqClean);
+    
+    // 1. Change Voice Command
+    if (reqClean.includes("chọn giọng") || reqClean.includes("đổi giọng") || reqClean.includes("chuyển giọng") || reqClean.includes("chuyển sang giọng") || (reqClean.startsWith("giọng") && reqClean.length > 5)) {
+        const voiceSelect = document.getElementById('voice-select');
+        if (voiceSelect) {
+            const options = Array.from(voiceSelect.options);
+            for (const option of options) {
+                const optTextClean = option.textContent.toLowerCase();
+                const optTextNoDiacritics = removeDiacritics(optTextClean);
+                const voiceName = option.textContent.split('(')[0].trim().toLowerCase();
+                const voiceNameNoDiacritics = removeDiacritics(voiceName);
+                
+                if (reqClean.includes(voiceName) || reqNoDiacritics.includes(voiceNameNoDiacritics)) {
+                    voiceSelect.value = option.value;
+                    voiceSelect.dispatchEvent(new Event('change'));
+                    return {
+                        command: 'change_voice',
+                        reply: `Dạ, em đã đổi giọng đọc thành công sang giọng ${option.textContent.split('(')[0].trim()}.`
+                    };
+                }
+            }
+        }
+    }
+    
+    // 2. Read Comments Toggle
+    if (reqClean.includes("đọc bình luận") || reqClean.includes("đọc thành tiếng") || reqClean.includes("đọc mọi bình luận")) {
+        const toggle = document.getElementById('tiktok-read-comments');
+        if (toggle) {
+            if (reqClean.includes("tắt") || reqClean.includes("dừng") || reqClean.includes("tắt bình luận") || reqClean.includes("ngưng")) {
+                if (toggle.checked) {
+                    toggle.checked = false;
+                    toggle.dispatchEvent(new Event('change'));
+                }
+                return {
+                    command: 'read_comments_off',
+                    reply: 'Dạ, em đã tắt tính năng đọc bình luận rồi ạ.'
+                };
+            } else {
+                if (!toggle.checked) {
+                    toggle.checked = true;
+                    toggle.dispatchEvent(new Event('change'));
+                }
+                return {
+                    command: 'read_comments_on',
+                    reply: 'Dạ, em đã bật tính năng tự động đọc thành tiếng bình luận rồi ạ.'
+                };
+            }
+        }
+    }
+    
+    // 3. Respond All Toggle
+    if (reqClean.includes("trả lời bình luận") || reqClean.includes("trả lời mọi bình luận") || reqClean.includes("tự động trả lời") || reqClean.includes("trả lời tự động")) {
+        const toggle = document.getElementById('tiktok-respond-all');
+        if (toggle) {
+            if (reqClean.includes("tắt") || reqClean.includes("dừng") || reqClean.includes("ngưng")) {
+                if (toggle.checked) {
+                    toggle.checked = false;
+                    toggle.dispatchEvent(new Event('change'));
+                }
+                return {
+                    command: 'respond_all_off',
+                    reply: 'Dạ, em đã tắt chế độ trả lời tự động mọi bình luận rồi.'
+                };
+            } else {
+                if (!toggle.checked) {
+                    toggle.checked = true;
+                    toggle.dispatchEvent(new Event('change'));
+                }
+                return {
+                    command: 'respond_all_on',
+                    reply: 'Dạ, em đã bật chế độ trả lời tự động mọi bình luận rồi ạ.'
+                };
+            }
+        }
+    }
+    
+    // 4. Change Assistant Mode (Sales/Default)
+    if (reqClean.includes("bán hàng") || reqClean.includes("sales") || reqClean.includes("học tập") || reqClean.includes("mặc định") || reqClean.includes("chế độ trợ lý") || reqClean.includes("chế độ")) {
+        const agentModeSelect = document.getElementById('agent-mode-select');
+        const tiktokAgentModeSelect = document.getElementById('tiktok-agent-mode');
+        
+        if (reqClean.includes("bán hàng") || reqClean.includes("sales")) {
+            if (agentModeSelect) {
+                agentModeSelect.value = 'sales';
+                agentModeSelect.dispatchEvent(new Event('change'));
+            }
+            if (tiktokAgentModeSelect) {
+                tiktokAgentModeSelect.value = 'sales';
+                tiktokAgentModeSelect.dispatchEvent(new Event('change'));
+            }
+            return {
+                command: 'mode_sales',
+                reply: 'Dạ, em đã chuyển sang chế độ bán hàng (Sales Mode) rồi ạ.'
+            };
+        } else if (reqClean.includes("học tập") || reqClean.includes("mặc định")) {
+            if (agentModeSelect) {
+                agentModeSelect.value = 'default';
+                agentModeSelect.dispatchEvent(new Event('change'));
+            }
+            if (tiktokAgentModeSelect) {
+                tiktokAgentModeSelect.value = 'default';
+                tiktokAgentModeSelect.dispatchEvent(new Event('change'));
+            }
+            return {
+                command: 'mode_default',
+                reply: 'Dạ, em đã chuyển sang chế độ học tập mặc định rồi ạ.'
+            };
+        }
+    }
+    
+    // 5. Connect/Disconnect TikTok
+    if (reqClean.includes("ngắt kết nối tiktok") || reqClean.includes("tắt kết nối tiktok") || reqClean.includes("hủy kết nối tiktok") || reqClean.includes("ngắt tiktok")) {
+        const connectBtn = document.getElementById('tiktok-connect-btn');
+        if (connectBtn && connectBtn.classList.contains('connected')) {
+            toggleTikTokConnection();
+            return {
+                command: 'tiktok_disconnect',
+                reply: 'Dạ, em đã ngắt kết nối với TikTok Live rồi ạ.'
+            };
+        } else {
+            return {
+                command: 'tiktok_disconnect_already',
+                reply: 'Dạ, hệ thống chưa kết nối TikTok Live nên không thể ngắt ạ.'
+            };
+        }
+    }
+    
+    if (reqClean.includes("kết nối tiktok") || reqClean.includes("vào tiktok") || reqClean.includes("link tiktok")) {
+        const words = reqClean.split(/\s+/);
+        let username = "";
+        
+        const tiktokIdx = words.indexOf("tiktok");
+        if (tiktokIdx !== -1 && tiktokIdx < words.length - 1) {
+            username = words[tiktokIdx + 1].replace(/^@/, '');
+        }
+        
+        if (!username) {
+            const connectKeywords = ["kết nối tiktok", "vào tiktok", "link tiktok"];
+            for (const kw of connectKeywords) {
+                if (reqClean.includes(kw)) {
+                    const parts = reqClean.split(kw);
+                    if (parts.length > 1) {
+                        username = parts[1].trim().split(/\s+/)[0].replace(/^@/, '');
+                    }
+                }
+            }
+        }
+        
+        if (username) {
+            const usernameInput = document.getElementById('tiktok-username');
+            if (usernameInput) {
+                usernameInput.value = username;
+            }
+            const connectBtn = document.getElementById('tiktok-connect-btn');
+            if (connectBtn && !connectBtn.classList.contains('connected')) {
+                toggleTikTokConnection();
+                return {
+                    command: 'tiktok_connect',
+                    reply: `Dạ, em đang thực hiện kết nối tới tài khoản TikTok: ${username}.`
+                };
+            } else {
+                return {
+                    command: 'tiktok_connect_already',
+                    reply: `Dạ, hệ thống đang kết nối với tài khoản rồi ạ.`
+                };
+            }
+        }
+    }
+    
+    // 6. Clear history
+    if (reqClean.includes("xóa lịch sử") || reqClean.includes("xóa chat") || reqClean.includes("xóa đàm thoại") || reqClean.includes("xóa nhật ký")) {
+        clearChat();
+        return {
+            command: 'clear_chat',
+            reply: 'Dạ, em đã làm sạch nhật ký đàm thoại rồi ạ.'
+        };
+    }
+    
+    // 7. Toggle filler
+    if (reqClean.includes("âm câu giờ") || reqClean.includes("tiếng câu giờ")) {
+        const toggle = document.getElementById('filler-toggle');
+        if (toggle) {
+            if (reqClean.includes("bật") || reqClean.includes("mở")) {
+                if (!toggle.checked) {
+                    toggle.checked = true;
+                    toggle.dispatchEvent(new Event('change'));
+                }
+                return {
+                    command: 'filler_on',
+                    reply: 'Dạ, em đã kích hoạt loa câu giờ tự động.'
+                };
+            } else if (reqClean.includes("tắt") || reqClean.includes("ngừng")) {
+                if (toggle.checked) {
+                    toggle.checked = false;
+                    toggle.dispatchEvent(new Event('change'));
+                }
+                return {
+                    command: 'filler_off',
+                    reply: 'Dạ, em đã tắt loa câu giờ rồi.'
+                };
+            }
+        }
+    }
+    
+    // 8. Toggle Handsfree
+    if (reqClean.includes("rảnh tay") || reqClean.includes("tự động nghe") || reqClean.includes("auto nghe")) {
+        const toggle = document.getElementById('handsfree-toggle');
+        if (toggle) {
+            if (reqClean.includes("bật") || reqClean.includes("mở")) {
+                if (!toggle.checked) {
+                    toggle.checked = true;
+                    toggle.dispatchEvent(new Event('change'));
+                }
+                return {
+                    command: 'handsfree_on',
+                    reply: 'Dạ, em đã bật chế độ đàm thoại rảnh tay.'
+                };
+            } else if (reqClean.includes("tắt") || reqClean.includes("dừng") || reqClean.includes("ngừng")) {
+                if (toggle.checked) {
+                    toggle.checked = false;
+                    toggle.dispatchEvent(new Event('change'));
+                }
+                return {
+                    command: 'handsfree_off',
+                    reply: 'Dạ, em đã tắt chế độ đàm thoại rảnh tay.'
+                };
+            }
+        }
+    }
+    
+    // 9. Banned Keywords Modal Toggle
+    if (reqClean.includes("từ khóa cấm")) {
+        const modal = document.getElementById('keywords-modal');
+        const openBtn = document.getElementById('tiktok-keywords-btn');
+        const closeBtn = document.getElementById('close-keywords-modal');
+        
+        if (reqClean.includes("tắt") || reqClean.includes("đóng") || reqClean.includes("dừng") || reqClean.includes("ngưng")) {
+            if (modal && modal.classList.contains('active')) {
+                if (closeBtn) closeBtn.click();
+            }
+            return {
+                command: 'banned_keywords_close',
+                reply: 'Dạ, em đã đóng bảng từ khóa cấm rồi ạ.'
+            };
+        } else {
+            if (modal && !modal.classList.contains('active')) {
+                if (openBtn) openBtn.click();
+            }
+            return {
+                command: 'banned_keywords_open',
+                reply: 'Dạ, em đã mở bảng từ khóa cấm lên rồi ạ.'
+            };
+        }
+    }
+    
+    // 10. Tab Switching Command
+    if (reqClean.includes("tab") || reqClean.includes("táp") || reqClean.includes("sang") || reqClean.includes("chuyển") || reqClean.includes("mở") || reqClean.includes("trang")) {
+        const tabButtons = document.querySelectorAll('.tab-btn');
+        if (tabButtons.length > 0) {
+            // Check for Tab 1 / Agent / Trò chuyện / Giọng nói
+            if (reqClean.includes("giọng nói") || reqClean.includes("thử nghiệm") || reqClean.includes("tab 1") || reqClean.includes("táp 1") || reqClean.includes("tab một") || reqClean.includes("táp một") || reqClean.includes("thứ nhất") || reqClean.includes("thứ 1") || reqClean.includes("trò chuyện") || reqClean.includes("trang 1") || reqClean.includes("trang một")) {
+                const targetBtn = Array.from(tabButtons).find(btn => btn.getAttribute('data-tab') === 'agent');
+                if (targetBtn) {
+                    targetBtn.click();
+                    return {
+                        command: 'switch_tab_agent',
+                        reply: 'Dạ, em đã chuyển sang màn hình Thử Nghiệm Giọng Nói rồi ạ.'
+                    };
+                }
+            }
+            
+            // Check for Tab 2 / TikTok
+            if (reqClean.includes("tiktok") || reqClean.includes("tương tác") || reqClean.includes("tab 2") || reqClean.includes("táp 2") || reqClean.includes("tab hai") || reqClean.includes("táp hai") || reqClean.includes("thứ hai") || reqClean.includes("thứ 2") || reqClean.includes("trang 2") || reqClean.includes("trang hai")) {
+                const targetBtn = Array.from(tabButtons).find(btn => btn.getAttribute('data-tab') === 'tiktok');
+                if (targetBtn) {
+                    targetBtn.click();
+                    return {
+                        command: 'switch_tab_tiktok',
+                        reply: 'Dạ, em đã mở tab Tương Tác TikTok Live rồi ạ.'
+                    };
+                }
+            }
+            
+            // Check for Tab 3 / KB / Kiến thức / Ngân hàng
+            if (reqClean.includes("kiến thức") || reqClean.includes("ngân hàng") || reqClean.includes("tab 3") || reqClean.includes("táp 3") || reqClean.includes("tab ba") || reqClean.includes("táp ba") || reqClean.includes("thứ ba") || reqClean.includes("thứ 3") || reqClean.includes("trang 3") || reqClean.includes("trang ba")) {
+                const targetBtn = Array.from(tabButtons).find(btn => btn.getAttribute('data-tab') === 'kb');
+                if (targetBtn) {
+                    targetBtn.click();
+                    return {
+                        command: 'switch_tab_kb',
+                        reply: 'Dạ, em đã chuyển sang màn hình Ngân Hàng Kiến Thức rồi ạ.'
+                    };
+                }
+            }
+        }
+    }
+    
+    return null; // No control command matched
+}
+
 

@@ -112,7 +112,7 @@ start-custom:
 		cd "$(VIENEU_ROOT)"; setsid uv run python ../vieneu-local-server/server.py --host "$(HOST)" --port "$(CUSTOM_PORT)" > "$(RUN_DIR)/custom-wrapper.log" 2>&1 < /dev/null & echo $$! > "$(RUN_DIR)/custom-wrapper.pid"; \
 	fi
 
-start-agent: start-custom
+start-agent:
 	@mkdir -p "$(RUN_DIR)"
 	@printf "\n\033[1;36m🎙️ Đang khởi động Voice Agent...\033[0m\n"
 	@if ss -ltn "sport = :$(AGENT_PORT)" | grep -q LISTEN; then \

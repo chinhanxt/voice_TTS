@@ -24,6 +24,7 @@
             <div class="tab-navigation">
                 <button class="tab-btn active" data-tab="agent">🎙️ Thử Nghiệm Giọng Nói</button>
                 <button class="tab-btn" data-tab="tiktok">📱 Tương Tác TikTok Live</button>
+                <button class="tab-btn" data-tab="kb">📚 Ngân Hàng Kiến Thức</button>
             </div>
             
             <!-- Connection Status Indicators -->
@@ -86,10 +87,23 @@
                     <div class="voice-status-display">
                         <h3 id="agent-state-text">Nhấn để bắt đầu trò chuyện</h3>
                         <p id="speech-preview-text" class="speech-preview"></p>
+                        <!-- Siri status indicator -->
+                        <div id="siri-status-container" class="siri-status-box" style="display: none; margin: 12px auto 0 auto;">
+                            <span class="siri-dot"></span>
+                            <span id="siri-status-text">Đang chờ lệnh (Nói: "Ok" hoặc "Hey"...)</span>
+                        </div>
                     </div>
 
                     <!-- Controls Bar -->
                     <div class="audio-controls">
+                        <div class="control-group">
+                            <label for="agent-mode-select">Chế độ trợ lý:</label>
+                            <select id="agent-mode-select" class="styled-select">
+                                <option value="default">📘 Học tập (Mặc định)</option>
+                                <option value="sales">💰 Bán hàng (Sales)</option>
+                            </select>
+                        </div>
+                        
                         <div class="control-group">
                             <label for="voice-select">Giọng đọc:</label>
                             <select id="voice-select" class="styled-select">
@@ -110,6 +124,14 @@
                                 <input type="checkbox" id="filler-toggle" checked>
                                 <span class="slider"></span>
                                 Âm câu giờ
+                            </label>
+                        </div>
+                        
+                        <div class="control-group toggle-group" style="background: rgba(0, 180, 216, 0.05); padding: 4px 10px; border-radius: 12px; border: 1px solid rgba(0, 180, 216, 0.15);">
+                            <label class="switch-label" style="color: #0077b6; font-weight: 600;">
+                                <input type="checkbox" id="voice-control-toggle">
+                                <span class="slider"></span>
+                                🎙️ Điều khiển giọng nói (Siri)
                             </label>
                         </div>
                     </div>
@@ -146,11 +168,19 @@
                             <input type="text" id="tiktok-username" placeholder="Nhập @username..." class="styled-select" style="width: 100%; text-align: left; padding-right: 12px; background-image: none; margin-bottom: 8px;">
                         </div>
                         
+                        <div class="control-group" style="margin: 8px 0; display: flex; align-items: center; justify-content: space-between;">
+                            <label for="tiktok-agent-mode" style="font-size: 13px; font-weight: 500; color: var(--text-secondary);">Chế độ trợ lý:</label>
+                            <select id="tiktok-agent-mode" class="styled-select" style="width: 130px; font-size: 12px; padding: 4px 8px;">
+                                <option value="default">📘 Học tập</option>
+                                <option value="sales">💰 Bán hàng</option>
+                            </select>
+                        </div>
+                        
                         <div class="control-group toggle-group" style="margin: 8px 0;">
                             <label class="switch-label">
                                 <input type="checkbox" id="tiktok-respond-all">
                                 <span class="slider"></span>
-                                Trả lời mọi cmt (không từ khóa)
+                                Trả lời mọi bình luận (không từ khóa)
                             </label>
                         </div>
                         
@@ -158,7 +188,7 @@
                             <label class="switch-label">
                                 <input type="checkbox" id="tiktok-read-comments">
                                 <span class="slider"></span>
-                                Đọc thành tiếng mọi cmt (STT)
+                                Đọc thành tiếng mọi bình luận (STT)
                             </label>
                         </div>
                         
@@ -179,6 +209,52 @@
                     </div>
                     <div class="tiktok-large-events-log" id="tiktok-events-log">
                         <div class="empty-log-state">Chưa có bình luận nào...</div>
+                    </div>
+                </section>
+            </div>
+
+            <!-- TAB 3: Knowledge Base Management -->
+            <div id="tab-kb-content" class="tab-content">
+                <!-- Left Panel: Session Selector & List -->
+                <section class="info-sidebar">
+                    <div class="panel-header">
+                        <h2>Phiên Live Hoạt Động</h2>
+                    </div>
+                    
+                    <div style="margin-top: 14px; margin-bottom: 20px;">
+                        <label for="active-session-select" style="font-size: 13px; font-weight: 500; color: var(--text-secondary); display: block; margin-bottom: 6px;">Phiên đang kích hoạt:</label>
+                        <select id="active-session-select" class="styled-select" style="width: 100%; font-size: 13px; padding: 8px 12px;">
+                            <!-- Populated dynamically -->
+                        </select>
+                    </div>
+
+                    <div class="panel-header" style="margin-top: 20px;">
+                        <h2>Danh sách Phiên Live</h2>
+                    </div>
+                    
+                    <div id="session-list" style="margin-top: 14px; display: flex; flex-direction: column; gap: 8px; max-height: 250px; overflow-y: auto;">
+                        <!-- Rendered dynamically -->
+                    </div>
+                    
+                    <button id="add-session-btn" class="tiktok-action-btn" style="margin-top: 15px; background: rgba(255, 255, 255, 0.05); border: 1px dashed var(--panel-border); color: var(--text-primary); box-shadow: none;">
+                        ➕ Thêm Phiên Live Mới
+                    </button>
+                    
+                    <button id="save-kb-btn" class="tiktok-action-btn" style="margin-top: 10px; background: var(--gradient-accent); color: #fff; box-shadow: var(--shadow-neon);">
+                        💾 Lưu Toàn Bộ Cấu Hình
+                    </button>
+                </section>
+
+                <!-- Right Panel: Session Details & FAQ Editor -->
+                <section class="chat-transcript-panel kb-editor-panel" style="grid-column: 2; display: flex; flex-direction: column;">
+                    <div class="panel-header">
+                        <h2 id="kb-editor-title">Chi Tiết Phiên Live</h2>
+                    </div>
+                    
+                    <div class="kb-editor-body" style="flex: 1; padding: 10px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 20px;">
+                        <div id="kb-section-content" class="kb-content-wrapper" style="display: flex; flex-direction: column; gap: 20px;">
+                            <!-- Dynamic session detail form & FAQ table -->
+                        </div>
                     </div>
                 </section>
             </div>
@@ -205,6 +281,71 @@
                 </div>
             </div>
         </div>
+    </div>
+
+    <!-- Session Modal -->
+    <div id="session-modal" class="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="session-modal-title">Thêm Phiên Live Mới</h3>
+                <span id="close-session-modal" class="modal-close-btn">&times;</span>
+            </div>
+            <div class="modal-body" style="display: flex; flex-direction: column; gap: 15px;">
+                <input type="hidden" id="session-edit-id">
+                <div class="kb-form-group">
+                    <label>Tên phiên live</label>
+                    <input type="text" id="session-name" class="kb-input" placeholder="Ví dụ: Phiên live bán loa bluetooth">
+                </div>
+                <div class="kb-form-group">
+                    <label>Chủ đề chính (Topic)</label>
+                    <input type="text" id="session-topic" class="kb-input" placeholder="Ví dụ: Loa bluetooth Basseus, JBL">
+                </div>
+                <div class="kb-form-group">
+                    <label>Chỉ dẫn phiên live (Guidelines)</label>
+                    <textarea id="session-guidelines" class="kb-textarea" rows="4" placeholder="Ví dụ: Chỉ trả lời đúng câu hỏi thắc mắc, không chèo kéo khách, không chốt đơn..."></textarea>
+                </div>
+                <div class="kb-btn-row" style="margin-top: 10px;">
+                    <button id="cancel-session-btn" class="kb-btn">Hủy</button>
+                    <button id="save-session-btn" class="kb-btn kb-btn-primary">Lưu phiên live</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- KB Item Modal -->
+    <div id="kb-item-modal" class="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="kb-item-modal-title">Thêm câu hỏi / kiến thức</h3>
+                <span id="close-kb-item-modal" class="modal-close-btn">&times;</span>
+            </div>
+            <div class="modal-body" style="display: flex; flex-direction: column; gap: 15px;">
+                <input type="hidden" id="kb-item-edit-index">
+                <div class="kb-form-group">
+                    <label>Câu hỏi của khách (Question / Keywords)</label>
+                    <input type="text" id="kb-item-question" class="kb-input" placeholder="Ví dụ: Có bền không? / Vải này mát không?">
+                </div>
+                <div class="kb-form-group">
+                    <label>Câu trả lời của AI (Answer)</label>
+                    <textarea id="kb-item-answer" class="kb-textarea" rows="4" placeholder="Nhập câu trả lời chính xác, ngắn gọn..."></textarea>
+                </div>
+                <div class="kb-btn-row" style="margin-top: 10px;">
+                    <button id="cancel-kb-item-btn" class="kb-btn">Hủy</button>
+                    <button id="save-kb-item-btn" class="kb-btn kb-btn-primary">Lưu kiến thức</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Global Floating Siri Bar -->
+    <div id="siri-global-bar" class="siri-global-bar" style="display: none;">
+        <button id="siri-global-mic-btn" class="siri-global-mic-btn" title="Nhấn để nói">
+            <svg class="mic-svg" viewBox="0 0 24 24" width="20" height="20">
+                <path fill="currentColor" d="M12,14A3,3 0 0,0 15,11V5A3,3 0 0,0 12,2A3,3 0 0,0 9,5V11A3,3 0 0,0 12,14M17.3,11C17.3,14 14.76,16.1 12,16.1C9.24,16.1 6.7,14 6.7,11H5C5,14.41 7.72,17.23 11,17.72V21H13V17.72C16.28,17.23 19,14.41 19,11H17.3Z"/>
+            </svg>
+        </button>
+        <span class="siri-dot"></span>
+        <span id="siri-global-status-text">Đang chờ lệnh (Nói: "Ok" hoặc "Hey"...)</span>
     </div>
 
     <!-- Error/Alert toast notifications -->

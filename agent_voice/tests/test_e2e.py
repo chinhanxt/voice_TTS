@@ -2,10 +2,10 @@ import os
 import sys
 import time
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 # Setup paths
-CONV_DIR = Path("/home/chinhan/.gemini/antigravity/brain/eb6aaafc-eaa3-43c3-be5c-a371d6a105bc")
+CONV_DIR = Path("/home/chinhan/.gemini/antigravity/brain/fdadd4e3-0cb4-45ef-a3a3-307143caa774")
 CONV_DIR.mkdir(parents=True, exist_ok=True)
 SCREENSHOT_PATH = CONV_DIR / "e2e_test_result.png"
 
@@ -134,6 +134,107 @@ def run_e2e_test():
             print(f"Assistant final text (filler OFF): '{final_text[:120]}...'")
             assert len(final_text) > 10, "Assistant response is too short"
             print("✅ Filler toggle OFF behavior verified successfully!")
+            
+            # 6c. Verify Siri Voice Control toggle and state changes
+            print("Testing Siri Voice Control toggle and state changes...")
+            siri_checkbox = page.locator("#voice-control-toggle")
+            assert not siri_checkbox.is_checked(), "Siri toggle should be default unchecked"
+            
+            # Enable Siri mode
+            page.evaluate("document.getElementById('voice-control-toggle').checked = true; document.getElementById('voice-control-toggle').dispatchEvent(new Event('change'));")
+            assert siri_checkbox.is_checked(), "Siri toggle failed to check"
+            
+            # Verify Siri status box and global floating bar become visible and active
+            page.wait_for_selector("#siri-status-container", state="visible")
+            page.wait_for_selector("#siri-global-bar", state="visible")
+            siri_status_style = page.locator("#siri-status-container").get_attribute("style")
+            assert "display: none" not in (siri_status_style or ""), "Siri status container should be visible"
+            global_siri_style = page.locator("#siri-global-bar").get_attribute("style")
+            assert "display: none" not in (global_siri_style or ""), "Global Siri floating bar should be visible"
+            
+            siri_text = page.locator("#siri-status-text").inner_text()
+            global_siri_text = page.locator("#siri-global-status-text").inner_text()
+            print(f"Siri status text: '{siri_text}', Global status text: '{global_siri_text}'")
+            assert "Ok" in siri_text or "Hey" in siri_text, f"Unexpected Siri status text: {siri_text}"
+            assert "Ok" in global_siri_text or "Hey" in global_siri_text, f"Unexpected Global Siri status text: {global_siri_text}"
+            
+            # Verify Vietnamese wake word spellings like "ô kê" / "ôkê"
+            assert page.evaluate("checkWakeWord('ô kê chuyển sang tab hai')"), "Vietnamese ô kê wake word check failed"
+            assert page.evaluate("checkWakeWord('ôkê chuyển sang tab hai')"), "Vietnamese ôkê wake word check failed"
+            extracted_req = page.evaluate("extractRequest('ô kê chuyển sang tab hai')")
+            assert extracted_req == "chuyển sang tab hai", f"Extracted request from ô kê was: {extracted_req}"
+            print("✅ Vietnamese wake word spellings verified successfully!")
+            
+            # Verify tab switching matchAndExecuteCommand programmatically
+            print("Testing tab-switching control commands via matchAndExecuteCommand...")
+            result_tab_tiktok = page.evaluate("matchAndExecuteCommand('chuyển sang táp hai')")
+            assert result_tab_tiktok is not None, "Tab 2 command execution returned null"
+            assert result_tab_tiktok["command"] == "switch_tab_tiktok", f"Expected switch_tab_tiktok, got {result_tab_tiktok['command']}"
+            
+            # Verify tiktok tab button has active class
+            tiktok_btn_active = page.locator(".tab-btn[data-tab='tiktok']").evaluate("el => el.classList.contains('active')")
+            assert tiktok_btn_active, "TikTok tab button should be active"
+            
+            # Test "trang ba" keyword
+            result_tab_kb = page.evaluate("matchAndExecuteCommand('mở trang ba')")
+            assert result_tab_kb is not None, "Tab 3 command execution returned null"
+            assert result_tab_kb["command"] == "switch_tab_kb", f"Expected switch_tab_kb, got {result_tab_kb['command']}"
+            
+            kb_btn_active = page.locator(".tab-btn[data-tab='kb']").evaluate("el => el.classList.contains('active')")
+            assert kb_btn_active, "Knowledge Base tab button should be active"
+            
+            # Test "trang 1" keyword
+            result_tab_agent = page.evaluate("matchAndExecuteCommand('quay lại trang 1')")
+            assert result_tab_agent is not None, "Tab 1 command execution returned null"
+            assert result_tab_agent["command"] == "switch_tab_agent", f"Expected switch_tab_agent, got {result_tab_agent['command']}"
+            
+            agent_btn_active = page.locator(".tab-btn[data-tab='agent']").evaluate("el => el.classList.contains('active')")
+            assert agent_btn_active, "Agent tab button should be active"
+            print("✅ Tab-switching control commands verified successfully!")
+            
+            # Test phonetic homophone normalization: "kết nối thịt toát chinhanxt"
+            print("Testing phonetic homophone speech normalization...")
+            result_homophone = page.evaluate("matchAndExecuteCommand('kết nối thịt toát chinhanxt')")
+            assert result_homophone is not None, "Homophone command execution returned null"
+            assert result_homophone["command"] == "tiktok_connect", f"Expected tiktok_connect, got {result_homophone['command']}"
+            # Test default activation for toggles and Banned Keywords modal
+            print("Testing default activation commands for toggles and modal...")
+            
+            # 1. Trả lời mọi cmt (không từ khóa) -> ON without 'bật' using 'comment' variations
+            result_respond_all = page.evaluate("matchAndExecuteCommand('trả lời mọi comment')")
+            assert result_respond_all is not None
+            assert result_respond_all["command"] == "respond_all_on"
+            expect(page.locator("#tiktok-respond-all")).to_be_checked(timeout=10000)
+            
+            # 2. Đọc thành tiếng mọi cmt (STT) -> ON without 'bật' using 'cmt' variations
+            result_read_comments = page.evaluate("matchAndExecuteCommand('đọc thành tiếng mọi cmt')")
+            assert result_read_comments is not None
+            assert result_read_comments["command"] == "read_comments_on"
+            expect(page.locator("#tiktok-read-comments")).to_be_checked(timeout=10000)
+            
+            # 3. Bật từ khóa cấm modal
+            result_keywords_open = page.evaluate("matchAndExecuteCommand('bật từ khóa cấm')")
+            assert result_keywords_open is not None
+            assert result_keywords_open["command"] == "banned_keywords_open"
+            modal_visible = page.locator("#keywords-modal").evaluate("el => el.classList.contains('active')")
+            assert modal_visible, "Keywords modal should be active/visible"
+            
+            # 4. Tắt từ khóa cấm modal
+            result_keywords_close = page.evaluate("matchAndExecuteCommand('tắt từ khóa cấm')")
+            assert result_keywords_close is not None
+            assert result_keywords_close["command"] == "banned_keywords_close"
+            modal_hidden = page.locator("#keywords-modal").evaluate("el => !el.classList.contains('active')")
+            assert modal_hidden, "Keywords modal should be closed/hidden"
+            
+            print("✅ Default activation commands and Banned Keywords modal verified successfully!")
+            
+            # Disable Siri mode
+            page.evaluate("document.getElementById('voice-control-toggle').checked = false; document.getElementById('voice-control-toggle').dispatchEvent(new Event('change'));")
+            assert not siri_checkbox.is_checked(), "Siri toggle failed to uncheck"
+            
+            # Verify Siri status box becomes hidden
+            page.wait_for_selector("#siri-status-container", state="hidden")
+            print("✅ Siri Voice Control toggle and display state verified successfully!")
             
             # Restore the toggle for subsequent tests
             page.evaluate("document.getElementById('filler-toggle').checked = true; document.getElementById('filler-toggle').dispatchEvent(new Event('change'));")

@@ -31,3 +31,5 @@ outputs/
 *.mp3
 .env
 *.log
+agent_voice/tts_cache/
+

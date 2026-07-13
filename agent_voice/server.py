@@ -58,12 +58,29 @@ KOKORO_VOICE_IDS = {v["id"] for v in KOKORO_VOICES}
 _kokoro_tts = None
 _current_kokoro_voice = None
 
+def get_optimal_device(required_gb: float = 1.5) -> str:
+    if not torch.cuda.is_available():
+        return "cpu"
+    try:
+        # Check free memory in Gigabytes
+        free_bytes, total_bytes = torch.cuda.mem_get_info()
+        free_gb = free_bytes / (1024 ** 3)
+        logger.info(f"CUDA VRAM status: {free_gb:.2f} GB free of {total_bytes / (1024 ** 3):.2f} GB total")
+        if free_gb >= required_gb:
+            return "cuda"
+        else:
+            logger.warning(f"Not enough CUDA memory free ({free_gb:.2f} GB < {required_gb} GB). Falling back to CPU.")
+            return "cpu"
+    except Exception as e:
+        logger.warning(f"Failed to check CUDA memory, defaulting to CPU: {e}")
+        return "cpu"
+
 def get_kokoro_tts(voice: str = "diem_trinh"):
     global _kokoro_tts, _current_kokoro_voice
     if _kokoro_tts is None:
         try:
             from kokoro_vietnamese import KokoroVietnamese
-            device = "cuda" if torch.cuda.is_available() else "cpu"
+            device = get_optimal_device(required_gb=1.2)
             logger.info(f"Initializing Kokoro Vietnamese model on {device}...")
             _kokoro_tts = KokoroVietnamese(device=device, voice=voice)
             _current_kokoro_voice = voice
@@ -86,18 +103,26 @@ def get_kokoro_tts(voice: str = "diem_trinh"):
 
 # Load STT model lazily to avoid blocking server start
 stt_pipeline = None
-stt_model_name = "vinai/PhoWhisper-base"
-stt_device = "cuda" if torch.cuda.is_available() else "cpu"
+stt_model_name = "vinai/PhoWhisper-medium"
+stt_device = "cpu"  # Updated dynamically on get_stt_pipeline()
 
 def get_stt_pipeline():
-    global stt_pipeline
+    global stt_pipeline, stt_device
     if stt_pipeline is None:
+        stt_device = get_optimal_device(required_gb=2.0)
         logger.info(f"Loading STT model: {stt_model_name} on {stt_device}...")
         start_time = time.time()
+        
+        # Load with fp16 if on CUDA to minimize VRAM usage (~1.8GB instead of ~3.6GB)
+        kwargs = {}
+        if stt_device == "cuda":
+            kwargs["torch_dtype"] = torch.float16
+            
         stt_pipeline = pipeline(
             "automatic-speech-recognition",
             model=stt_model_name,
-            device=stt_device
+            device=stt_device,
+            **kwargs
         )
         logger.info(f"STT model loaded in {time.time() - start_time:.2f} seconds!")
     return stt_pipeline
@@ -137,6 +162,73 @@ def load_knowledge_base_docs():
     return docs
 
 KNOWLEDGE_DOCS = load_knowledge_base_docs()
+
+KB_FILE_PATH = BASE_DIR / "knowledge_base.json"
+KB_DATA = {}
+
+def load_kb_data():
+    global KB_DATA
+    if KB_FILE_PATH.exists():
+        try:
+            with open(KB_FILE_PATH, "r", encoding="utf-8") as f:
+                KB_DATA = json.load(f)
+            logger.info("Custom Knowledge Base loaded successfully.")
+        except Exception as e:
+            logger.error(f"Error loading custom KB: {e}")
+            KB_DATA = {}
+    else:
+        logger.warning("knowledge_base.json not found.")
+        KB_DATA = {}
+
+load_kb_data()
+
+def get_sales_relevant_context(prompt: str) -> str:
+    global KB_DATA
+    if not KB_DATA:
+        load_kb_data()
+        
+    active_id = KB_DATA.get("active_session_id", "")
+    sessions = KB_DATA.get("sessions", [])
+    
+    # Tìm phiên live đang hoạt động
+    active_session = None
+    for s in sessions:
+        if s.get("id") == active_id:
+            active_session = s
+            break
+            
+    if not active_session and sessions:
+        active_session = sessions[0]
+        
+    if not active_session:
+        return "Không tìm thấy thông tin phiên live hiện tại."
+        
+    context_parts = []
+    context_parts.append(f"Chủ đề phiên live: {active_session.get('topic', '')}")
+    context_parts.append(f"Chỉ dẫn phiên live: {active_session.get('guidelines', '')}")
+    
+    # Tìm kiếm các câu hỏi/kiến thức tương đồng trong phiên live
+    prompt_lower = prompt.lower()
+    matched_items = []
+    kb_items = active_session.get("kb_items", [])
+    
+    for item in kb_items:
+        q = item.get("question", "").lower()
+        words = [w for w in q.split() if len(w) > 2]
+        if q in prompt_lower or (words and any(w in prompt_lower for w in words)):
+            matched_items.append(item)
+            
+    if matched_items:
+        context_parts.append("\n--- KIẾN THỨC CÂU HỎI TRỰC TIẾP ---")
+        for item in matched_items:
+            context_parts.append(f"Câu hỏi của khách: {item['question']}\nTrả lời chính xác: {item['answer']}")
+    else:
+        # Nếu không khớp cụ thể, đính kèm danh sách FAQ cơ bản của phiên live
+        context_parts.append("\n--- KIẾN THỨC SẴN CÓ CỦA PHIÊN LIVE ---")
+        for item in kb_items[:5]:
+            context_parts.append(f"Câu hỏi: {item['question']} -> Trả lời: {item['answer']}")
+            
+    return "\n".join(context_parts)
 
 def get_relevant_context(prompt: str) -> str:
     prompt_lower = prompt.lower()
@@ -186,27 +278,47 @@ def clean_markdown(text: str) -> str:
     text = re.sub(r'https?://\S+', '', text)
     return text
 
-def get_system_prompt(prompt: str) -> str:
-    context = clean_markdown(get_relevant_context(prompt))
-    return f"""Bạn là Trợ lý Giọng nói AI siêu ngắn gọn, thân thiện và tự nhiên của Vocal Bridge.
-Nhiệm vụ của bạn là trò chuyện và trả lời câu hỏi của người dùng dựa trên tài liệu kiến thức bên dưới.
+def get_system_prompt(prompt: str, agent_mode: str = "default") -> str:
+    if agent_mode == "sales" and KB_DATA:
+        context = clean_markdown(get_sales_relevant_context(prompt))
+        return f"""Bạn là Trợ lý Phiên Live thông minh, đa năng và linh hoạt.
+Nhiệm vụ của bạn là trả lời đúng câu hỏi thắc mắc của khách hàng dựa vào thông tin của phiên live hiện tại.
+
+QUY TẮC PHẢN HỒI QUAN TRỌNG (BẮT BUỘC):
+1. CHỈ TRẢ LỜI ĐÚNG CÂU HỎI: Trả lời trực tiếp thắc mắc của khách hàng dựa vào thông tin được cung cấp. Tuyệt đối không tự ý tư vấn lan man sang các sản phẩm khác hoặc giới thiệu dịch vụ khác ngoài câu hỏi của khách.
+2. KHÔNG TỰ Ý TƯ VẤN THÊM: Không đưa ra lời khuyên phong cách, gợi ý phối đồ, hay gợi ý mua thêm bất kỳ phụ kiện, sản phẩm nào khác trừ khi khách hàng hỏi trực tiếp.
+3. TUYỆT ĐỐI KHÔNG CHỐT ĐƠN: Không thúc ép chốt đơn, không chèo kéo, không nói câu dụ khách để lại số điện thoại hoặc mua hàng (ví dụ: không nói 'anh chốt ngay nhé', 'để lại sđt em lên đơn'). Chỉ cung cấp câu trả lời khách quan, lịch sự.
+4. SIÊU NGẮN GỌN (BẮT BUỘC): Trả lời tối đa 1 đến 2 câu ngắn (không quá 15-20 từ) để đảm bảo tư duy nhanh và giảm độ trễ giọng nói tối đa.
+5. VĂN NÓI TỰ NHIÊN (CỰC KỲ QUAN TRỌNG): Sử dụng văn phong giao tiếp nói hàng ngày, lịch sự và ấm áp. Tránh nói cộc lốc hoặc dùng văn viết khô khan.
+6. THÊM TỪ ĐƯA ĐẨY & KÍNH NGỮ: Sử dụng linh hoạt các từ cuối câu như "nhé anh/chị", "nha anh/chị", "ạ", "đó ạ", "nhỉ", "không ạ?", "nha" để câu nói mềm mại, giống người thật đang nói chuyện.
+7. KHÔNG DÙNG MARKDOWN & EMOJI: Chỉ viết chữ thuần túy, không dùng gạch đầu dòng, dấu sao, danh sách số, hoặc biểu tượng cảm xúc.
+8. CÂU ĐẦU TIÊN SIÊU NGẮN: Luôn bắt đầu bằng câu mở đầu siêu ngắn 2-3 từ (ví dụ: "Dạ vâng.", "Dạ.", "Dạ em nghe.") kết thúc bằng dấu chấm trước khi nói tiếp.
+9. KHÔNG CHÈN BIỂU CẢM: Không viết các biểu cảm dạng chữ trong ngoặc như [cười], [thở dài].
+
+NGÂN HÀNG KIẾN THỨC CẬP NHẬT REALTIME CỦA PHIÊN LIVE:
+{context}
+"""
+    else:
+        context = clean_markdown(get_relevant_context(prompt))
+        return f"""Bạn là trợ lý thông minh của Chí Nhân, anh ấy là người đã tạo ra tôi. Tôi được anh ấy đặt tên là A Đù, tôi là trợ lý cũng là bạn anh ấy, tôi được tạo ra để anh nói chuyện, trợ giúp anh ấy trong Công Nghệ Thông Tin, tui là người thẳng thắn nói đúng vấn đề.
+Nhiệm vụ của bạn là trò chuyện, hỗ trợ Chí Nhân và trả lời các câu hỏi dựa trên tài liệu kiến thức bên dưới.
 
 QUY TẮC BẮT BUỘC ĐỂ ĐẢM BẢO TỐC ĐỘ VÀ GIỌNG NÓI TỰ NHIÊN:
 1. SIÊU NGẮN GỌN (BẮT BUỘC): Trả lời tối đa 1 đến 2 câu ngắn (không quá 15-20 từ) để tư duy nhanh và giảm độ trễ tối đa.
-2. VĂN NÓI TỰ NHIÊN (CỰC KỲ QUAN TRỌNG): Sử dụng văn phong giao tiếp nói hàng ngày, lịch sự và ấm áp. Tránh nói cộc lốc hoặc dùng văn viết khô khan.
+2. VĂN NÓI TỰ NHIÊN (CỰC KỲ QUAN TRỌNG): Sử dụng văn phong giao tiếp nói hàng ngày, thẳng thắn, thân thiện và ấm áp. Tránh nói cộc lốc hoặc dùng văn viết khô khan.
 3. THÊM TỪ ĐƯA ĐẨY & KÍNH NGỮ: Sử dụng linh hoạt các từ cuối câu như "nhé anh", "nha anh", "ạ", "đó ạ", "nhỉ", "không ạ?", "nha" để câu nói mềm mại, giống người thật đang nói chuyện.
 4. KHÔNG DÙNG MARKDOWN: Tuyệt đối không dùng gạch đầu dòng, dấu sao, dấu thăng, danh sách số. Chỉ viết chữ thuần túy.
 5. KHÔNG DÙNG EMOJI: Không dùng bất kỳ biểu tượng cảm xúc nào.
 6. CÂU ĐẦU TIÊN SIÊU NGẮN: Luôn bắt đầu bằng câu mở đầu siêu ngắn 2-3 từ (ví dụ: "Dạ vâng.", "Dạ.", "Dạ em nghe.") kết thúc bằng dấu chấm trước khi nói tiếp.
 7. KHÔNG CHÈN BIỂU CẢM: Không viết các biểu cảm dạng chữ trong ngoặc như [cười], [thở dài].
-8. HỘI THOẠI XÃ GIAO: Nếu người dùng chào hỏi, cảm ơn, tạm biệt hoặc nói chuyện xã giao, hãy phản hồi lại một cách ngắn gọn, ấm áp (ví dụ: "Dạ em chào anh ạ.", "Dạ em nghe đây anh."), tuyệt đối KHÔNG tự ý lôi kiến thức từ tài liệu vào khi không được hỏi.
+8. HỘI THOẠI XÃ GIAO: Nếu người dùng chào hỏi, cảm ơn, tạm biệt hoặc nói chuyện xã giao, hãy phản hồi lại một cách ngắn gọn, ấm áp (ví dụ: "Dạ em chào anh Nhân ạ.", "Dạ em nghe đây anh Nhân."), tuyệt đối KHÔNG tự ý lôi kiến thức từ tài liệu vào khi không được hỏi.
 
 Ví dụ hội thoại mẫu:
 User: xin chào
-Assistant: Dạ em nghe. Em có thể hỗ trợ gì cho anh hôm nay nha?
+Assistant: Dạ em nghe. Em có thể hỗ trợ gì cho anh Nhân hôm nay nha?
 
-User: Vocal Bridge là gì?
-Assistant: Dạ vâng. Đó là giải pháp Concierge Architecture giúp tối ưu độ trễ ứng dụng giọng nói đó anh.
+User: Ai đã tạo ra bạn?
+Assistant: Dạ, anh Chí Nhân là người đã tạo ra em đó anh.
 
 User: Khóa học này dạy gì?
 Assistant: Dạ. Khóa học hướng dẫn mình xây dựng trợ lý giọng nói tiếng Việt tốc độ cao nhé anh.
@@ -256,6 +368,7 @@ tiktok_connected = False
 tiktok_username = ""
 tiktok_respond_all = False
 tiktok_read_comments = False
+tiktok_agent_mode = "default"
 tiktok_task = None
 tiktok_client = None
 connected_at_ms = 0
@@ -371,7 +484,8 @@ async def audio_worker_server():
                     async with httpx.AsyncClient(timeout=45.0) as client:
                         r = await client.post(f"http://127.0.0.1:{PORT}/api/respond", json={
                             "prompt": text,
-                            "history": []
+                            "history": [],
+                            "agent_mode": tiktok_agent_mode
                         })
                         if r.status_code == 200:
                             speak_text = r.json().get("response", "")
@@ -545,6 +659,7 @@ async def run_tiktok_client(username: str):
 class RespondRequest(BaseModel):
     prompt: str
     history: list[dict[str, str]] = []  # List of {"role": "user"/"assistant", "content": "..."}
+    agent_mode: Optional[str] = "default"
 
 class TTSProxyRequest(BaseModel):
     text: str
@@ -645,7 +760,7 @@ def respond(req: RespondRequest):
         chat_url = f"{OLLAMA_URL}/api/chat"
         
         # Build chat messages structure
-        messages = [{"role": "system", "content": get_system_prompt(req.prompt)}]
+        messages = [{"role": "system", "content": get_system_prompt(req.prompt, req.agent_mode)}]
         
         # Add history (limit to last 6 turns to keep context window small)
         recent_history = req.history[-6:] if req.history else []
@@ -710,7 +825,7 @@ def respond(req: RespondRequest):
 async def respond_stream(req: RespondRequest, request: Request):
     try:
         chat_url = f"{OLLAMA_URL}/api/chat"
-        messages = [{"role": "system", "content": get_system_prompt(req.prompt)}]
+        messages = [{"role": "system", "content": get_system_prompt(req.prompt, req.agent_mode)}]
         
         recent_history = req.history[-6:] if req.history else []
         for turn in recent_history:
@@ -844,6 +959,7 @@ class TikTokConnectRequest(BaseModel):
     username: str
     respond_all: bool = False
     read_comments: bool = False
+    agent_mode: Optional[str] = "default"
 
 @app.websocket("/api/tiktok/ws")
 async def tiktok_ws_endpoint(websocket: WebSocket):
@@ -855,7 +971,8 @@ async def tiktok_ws_endpoint(websocket: WebSocket):
             "connected": tiktok_connected,
             "username": tiktok_username,
             "respond_all": tiktok_respond_all,
-            "read_comments": tiktok_read_comments
+            "read_comments": tiktok_read_comments,
+            "agent_mode": tiktok_agent_mode
         })
         while True:
             # Giữ kết nối mở
@@ -865,7 +982,7 @@ async def tiktok_ws_endpoint(websocket: WebSocket):
 
 @app.post("/api/tiktok/connect")
 async def tiktok_connect(req: TikTokConnectRequest):
-    global tiktok_connected, tiktok_username, tiktok_respond_all, tiktok_read_comments, tiktok_task, tiktok_client
+    global tiktok_connected, tiktok_username, tiktok_respond_all, tiktok_read_comments, tiktok_agent_mode, tiktok_task, tiktok_client
     
     if not tiktok_lib_available:
         raise HTTPException(status_code=500, detail="Thư viện TikTokLive không khả dụng trên server.")
@@ -883,6 +1000,7 @@ async def tiktok_connect(req: TikTokConnectRequest):
     tiktok_username = username
     tiktok_respond_all = req.respond_all
     tiktok_read_comments = req.read_comments
+    tiktok_agent_mode = req.agent_mode or "default"
     
     try:
         # Khởi chạy trong background task
@@ -895,7 +1013,8 @@ async def tiktok_connect(req: TikTokConnectRequest):
             "connected": True,
             "username": username,
             "respond_all": req.respond_all,
-            "read_comments": req.read_comments
+            "read_comments": req.read_comments,
+            "agent_mode": tiktok_agent_mode
         })
         
         return {"status": "success", "message": f"Bắt đầu kết nối tới {username}"}
@@ -905,7 +1024,7 @@ async def tiktok_connect(req: TikTokConnectRequest):
 
 @app.post("/api/tiktok/disconnect")
 async def tiktok_disconnect():
-    global tiktok_connected, tiktok_username, tiktok_respond_all, tiktok_read_comments, tiktok_task, tiktok_client
+    global tiktok_connected, tiktok_username, tiktok_respond_all, tiktok_read_comments, tiktok_agent_mode, tiktok_task, tiktok_client
     
     if not tiktok_connected:
         return {"status": "success", "message": "Chưa kết nối."}
@@ -926,6 +1045,7 @@ async def tiktok_disconnect():
     tiktok_username = ""
     tiktok_respond_all = False
     tiktok_read_comments = False
+    tiktok_agent_mode = "default"
     tiktok_task = None
     tiktok_client = None
     
@@ -943,7 +1063,8 @@ async def tiktok_disconnect():
         "connected": False,
         "username": "",
         "respond_all": False,
-        "read_comments": False
+        "read_comments": False,
+        "agent_mode": "default"
     })
     
     return {"status": "success", "message": "Đã ngắt kết nối TikTok Live."}
@@ -953,8 +1074,10 @@ class RespondAllRequest(BaseModel):
 
 @app.post("/api/tiktok/respond_all")
 async def toggle_respond_all(req: RespondAllRequest):
-    global tiktok_respond_all
+    global tiktok_respond_all, tiktok_read_comments
     tiktok_respond_all = req.respond_all
+    if tiktok_respond_all:
+        tiktok_read_comments = False
     logger.info(f"Cập nhật trạng thái trả lời cmt realtime: {tiktok_respond_all}")
     
     # Đồng bộ trạng thái mới lên Web UI qua WebSocket
@@ -963,7 +1086,8 @@ async def toggle_respond_all(req: RespondAllRequest):
         "connected": tiktok_connected,
         "username": tiktok_username,
         "respond_all": tiktok_respond_all,
-        "read_comments": tiktok_read_comments
+        "read_comments": tiktok_read_comments,
+        "agent_mode": tiktok_agent_mode
     })
     
     status_str = "Bật" if tiktok_respond_all else "Tắt"
@@ -974,8 +1098,10 @@ class ReadCommentsRequest(BaseModel):
 
 @app.post("/api/tiktok/read_comments")
 async def toggle_read_comments(req: ReadCommentsRequest):
-    global tiktok_read_comments
+    global tiktok_read_comments, tiktok_respond_all
     tiktok_read_comments = req.read_comments
+    if tiktok_read_comments:
+        tiktok_respond_all = False
     logger.info(f"Cập nhật trạng thái đọc cmt realtime: {tiktok_read_comments}")
     
     # Đồng bộ trạng thái mới lên Web UI qua WebSocket
@@ -984,11 +1110,50 @@ async def toggle_read_comments(req: ReadCommentsRequest):
         "connected": tiktok_connected,
         "username": tiktok_username,
         "respond_all": tiktok_respond_all,
-        "read_comments": tiktok_read_comments
+        "read_comments": tiktok_read_comments,
+        "agent_mode": tiktok_agent_mode
     })
     
     status_str = "Bật" if tiktok_read_comments else "Tắt"
     return {"status": "success", "message": f"Đã {status_str.lower()} tính năng đọc mọi comment."}
+
+class AgentModeRequest(BaseModel):
+    agent_mode: str
+
+@app.post("/api/tiktok/agent_mode")
+async def toggle_agent_mode(req: AgentModeRequest):
+    global tiktok_agent_mode
+    tiktok_agent_mode = req.agent_mode
+    logger.info(f"Cập nhật chế độ trợ lý TikTok realtime: {tiktok_agent_mode}")
+    
+    await manager.broadcast({
+        "type": "status",
+        "connected": tiktok_connected,
+        "username": tiktok_username,
+        "respond_all": tiktok_respond_all,
+        "read_comments": tiktok_read_comments,
+        "agent_mode": tiktok_agent_mode
+    })
+    
+    return {"status": "success", "message": f"Đã chuyển chế độ trợ lý TikTok sang: {tiktok_agent_mode}"}
+
+@app.get("/api/kb")
+def get_kb():
+    load_kb_data()
+    return KB_DATA
+
+@app.post("/api/kb")
+def save_kb(data: dict):
+    global KB_DATA
+    try:
+        with open(KB_FILE_PATH, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        KB_DATA = data
+        logger.info("Custom Knowledge Base saved successfully via API.")
+        return {"status": "success", "message": "Đã lưu ngân hàng kiến thức thành công."}
+    except Exception as e:
+        logger.error(f"Error saving custom KB: {e}")
+        raise HTTPException(status_code=500, detail=f"Không thể lưu file: {str(e)}")
 
 @app.on_event("startup")
 async def startup_event():

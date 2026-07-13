@@ -1,0 +1,49 @@
+{
+  "active_session_id": "loa_bluetooth",
+  "sessions": [
+    {
+      "id": "loa_bluetooth",
+      "name": "Phiên live bán loa Bluetooth",
+      "topic": "Loa Bluetooth Basseus & JBL",
+      "guidelines": "Chỉ trả lời đúng câu hỏi về thông số kỹ thuật, giá cả, thời lượng pin, chuẩn chống nước của loa. Tuyệt đối không chèo kéo khách chốt đơn, không mời chào mua các loại cáp sạc hay phụ kiện khác.",
+      "kb_items": [
+        {
+          "question": "Loa này pin dùng được bao lâu?",
+          "answer": "Dạ loa Basseus pin dùng liên tục từ 8 đến 10 tiếng, sạc đầy chỉ mất 2 tiếng thôi nha."
+        },
+        {
+          "question": "Loa có chống nước không shop?",
+          "answer": "Dạ loa có chỉ số chống nước chống bụi chuẩn IPX5, anh mang đi du lịch hay đi mưa nhẹ thoải mái nha."
+        },
+        {
+          "question": "Giá loa JBL bao nhiêu?",
+          "answer": "Dạ loa JBL đang được giảm giá còn 850.000đ trong phiên live hôm nay ạ."
+        },
+        {
+          "question": "Có được kiểm tra hàng trước khi nhận không?",
+          "answer": "Dạ anh được đồng kiểm, mở ra kiểm tra đầy đủ phụ kiện và ngoại quan rồi mới nhận hàng nhé."
+        }
+      ]
+    },
+    {
+      "id": "ao_so_mi",
+      "name": "Phiên live bán áo sơ mi",
+      "topic": "Áo sơ mi lụa XYZ",
+      "guidelines": "Chỉ trả lời thắc mắc về chất liệu vải, bảng size chiều cao cân nặng, cách bảo quản áo. Không ép khách chốt đơn, không tư vấn phối đồ phong cách khác.",
+      "kb_items": [
+        {
+          "question": "Vải này mặc có mát không shop?",
+          "answer": "Dạ vải lụa tơ tằm dệt cao cấp nên mặc rất thoáng mát, thấm hút mồ hôi tốt và cực kỳ mềm mịn da nhé."
+        },
+        {
+          "question": "Cao 1m70 nặng 65kg mặc size gì?",
+          "answer": "Dạ chiều cao và cân nặng của mình mặc size M ôm vừa vặn, hoặc size L nếu muốn mặc rộng rãi hơn một chút ạ."
+        },
+        {
+          "question": "Áo sơ mi lụa có dễ bị nhăn khi giặt máy không?",
+          "answer": "Dạ dòng lụa cao cấp này đã xử lý chống nhăn, anh giặt máy chế độ nhẹ thoải mái, giặt xong giũ mạnh phơi lên là thẳng luôn nhé."
+        }
+      ]
+    }
+  ]
+}

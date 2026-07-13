@@ -162,9 +162,190 @@ main {
     gap: 20px;
 }
 
-#tab-tiktok-content.active {
+#tab-tiktok-content.active, #tab-kb-content.active {
     grid-template-columns: 320px 1fr;
     gap: 20px;
+}
+
+/* KB Menu Button styling */
+.kb-menu {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.kb-menu-btn {
+    background: rgba(255, 255, 255, 0.6);
+    border: 1px solid var(--panel-border);
+    color: var(--text-primary);
+    padding: 12px 14px;
+    border-radius: 12px;
+    text-align: left;
+    font-family: var(--font-primary);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.kb-menu-btn:hover {
+    background: rgba(255, 255, 255, 0.9);
+    border-color: rgba(0, 242, 254, 0.3);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.02);
+}
+
+.kb-menu-btn.active {
+    background: var(--gradient-accent);
+    color: #ffffff;
+    border-color: transparent;
+    box-shadow: var(--shadow-neon);
+}
+
+/* Premium Form Styling */
+.kb-form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+.kb-form-group label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.kb-textarea {
+    width: 100%;
+    min-height: 100px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--panel-border);
+    background: rgba(255, 255, 255, 0.8);
+    color: var(--text-primary);
+    font-family: var(--font-primary);
+    font-size: 14px;
+    line-height: 1.5;
+    outline: none;
+    resize: vertical;
+    transition: all 0.3s ease;
+}
+
+.kb-textarea:focus {
+    border-color: #4facfe;
+    background: #fff;
+    box-shadow: 0 0 0 3px rgba(79, 172, 254, 0.15);
+}
+
+.kb-input {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--panel-border);
+    background: rgba(255, 255, 255, 0.8);
+    color: var(--text-primary);
+    font-family: var(--font-primary);
+    font-size: 14px;
+    outline: none;
+    transition: all 0.3s ease;
+}
+
+.kb-input:focus {
+    border-color: #4facfe;
+    background: #fff;
+    box-shadow: 0 0 0 3px rgba(79, 172, 254, 0.15);
+}
+
+/* KB Table */
+.kb-table-container {
+    width: 100%;
+    overflow-x: auto;
+    border-radius: 12px;
+    border: 1px solid var(--panel-border);
+    background: rgba(255, 255, 255, 0.4);
+}
+
+.kb-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    text-align: left;
+}
+
+.kb-table th {
+    background: rgba(255, 255, 255, 0.8);
+    padding: 12px 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--panel-border);
+}
+
+.kb-table td {
+    padding: 12px 14px;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--panel-border);
+    vertical-align: middle;
+}
+
+.kb-table tr:last-child td {
+    border-bottom: none;
+}
+
+.kb-table tr:hover td {
+    background: rgba(255, 255, 255, 0.6);
+    color: var(--text-primary);
+}
+
+/* Flex buttons */
+.kb-btn-row {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    margin-top: 10px;
+}
+
+.kb-btn {
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 10px;
+    border: 1px solid var(--panel-border);
+    background: rgba(255, 255, 255, 0.8);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.kb-btn:hover {
+    background: #fff;
+    border-color: rgba(0, 0, 0, 0.15);
+}
+
+.kb-btn-primary {
+    background: var(--gradient-accent);
+    color: #fff;
+    border: none;
+    box-shadow: var(--shadow-neon);
+}
+
+.kb-btn-primary:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-neon-intense);
+}
+
+.kb-btn-danger {
+    background: #ef4444;
+    color: #fff;
+    border: none;
+}
+
+.kb-btn-danger:hover {
+    background: #dc2626;
+    transform: translateY(-1px);
 }
 
 /* Sidebar cards */
@@ -936,5 +1117,193 @@ input:checked + .slider:before {
     background: rgba(0, 0, 0, 0.01);
 }
 
+.modal-content.modal-lg {
+    width: 650px;
+}
 
+/* Siri Status Style */
+.siri-status-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(0, 180, 216, 0.06);
+    border: 1px solid rgba(0, 180, 216, 0.15);
+    padding: 6px 14px;
+    border-radius: 30px;
+    font-size: 13px;
+    font-weight: 500;
+    color: #0077b6;
+    margin-top: 10px;
+    box-shadow: 0 2px 10px rgba(0, 180, 216, 0.05);
+    transition: all 0.3s ease;
+}
 
+.siri-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: #00b4d8;
+    box-shadow: 0 0 8px #00b4d8;
+    display: inline-block;
+    transition: all 0.3s ease;
+}
+
+.siri-status-box.active {
+    background: rgba(16, 185, 129, 0.08);
+    border-color: rgba(16, 185, 129, 0.25);
+    color: #047857;
+}
+
+.siri-status-box.active .siri-dot {
+    background-color: #10b981;
+    box-shadow: 0 0 10px #10b981;
+    animation: siri-pulse 1s infinite alternate;
+}
+
+.siri-status-box.processing {
+    background: rgba(245, 158, 11, 0.08);
+    border-color: rgba(245, 158, 11, 0.25);
+    color: #b45309;
+}
+
+.siri-status-box.processing .siri-dot {
+    background-color: #f59e0b;
+    box-shadow: 0 0 10px #f59e0b;
+    animation: siri-pulse 0.5s infinite alternate;
+}
+
+.siri-status-box.ignored {
+    background: rgba(100, 116, 139, 0.08);
+    border-color: rgba(100, 116, 139, 0.2);
+    color: #475569;
+}
+
+.siri-status-box.ignored .siri-dot {
+    background-color: #64748b;
+    box-shadow: none;
+}
+
+.siri-status-box.error {
+    background: rgba(239, 68, 68, 0.08);
+    border-color: rgba(239, 68, 68, 0.25);
+    color: #b91c1c;
+}
+
+.siri-status-box.error .siri-dot {
+    background-color: #ef4444;
+    box-shadow: 0 0 10px #ef4444;
+}
+
+@keyframes siri-pulse {
+    0% { transform: scale(1); opacity: 0.8; }
+    100% { transform: scale(1.3); opacity: 1; }
+}
+
+/* Siri Global Floating Bar Styles */
+.siri-global-bar {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9999;
+    background: rgba(15, 23, 42, 0.9);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    padding: 8px 18px;
+    border-radius: 30px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    color: #ffffff;
+    font-family: var(--font-body);
+    font-size: 13px;
+    transition: all 0.3s ease;
+}
+
+.siri-global-bar.active {
+    border-color: rgba(16, 185, 129, 0.4);
+    box-shadow: 0 10px 30px rgba(16, 185, 129, 0.2);
+}
+
+.siri-global-bar.processing {
+    border-color: rgba(245, 158, 11, 0.4);
+    box-shadow: 0 10px 30px rgba(245, 158, 11, 0.2);
+}
+
+.siri-global-bar.ignored {
+    border-color: rgba(100, 116, 139, 0.2);
+}
+
+.siri-global-bar.error {
+    border-color: rgba(239, 68, 68, 0.4);
+    box-shadow: 0 10px 30px rgba(239, 68, 68, 0.2);
+}
+
+.siri-global-bar.active .siri-dot {
+    background-color: #10b981;
+    box-shadow: 0 0 10px #10b981;
+    animation: siri-pulse 1s infinite alternate;
+}
+
+.siri-global-bar.processing .siri-dot {
+    background-color: #f59e0b;
+    box-shadow: 0 0 10px #f59e0b;
+    animation: siri-pulse 0.5s infinite alternate;
+}
+
+.siri-global-bar.ignored .siri-dot {
+    background-color: #64748b;
+    box-shadow: none;
+}
+
+.siri-global-bar.error .siri-dot {
+    background-color: #ef4444;
+    box-shadow: 0 0 10px #ef4444;
+}
+
+/* Global floating mic button */
+.siri-global-mic-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: none;
+    background: #ffffff;
+    color: var(--text-primary);
+    cursor: pointer;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+    transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    padding: 0;
+}
+
+.siri-global-mic-btn.idle {
+    color: var(--state-idle);
+    background: #ffffff;
+}
+
+.siri-global-mic-btn.listening {
+    color: #ffffff;
+    background: var(--state-listening);
+    transform: scale(1.1);
+    box-shadow: 0 4px 15px rgba(239, 68, 68, 0.4);
+}
+
+.siri-global-mic-btn.processing {
+    color: var(--state-processing);
+    background: #ffffff;
+    animation: rotate-border 2s linear infinite;
+}
+
+.siri-global-mic-btn.speaking {
+    color: #ffffff;
+    background: var(--state-speaking);
+    transform: scale(1.05);
+    box-shadow: 0 4px 15px rgba(16, 185, 129, 0.4);
+}
+
+.siri-global-mic-btn:hover {
+    transform: translateY(-2px);
+}
